@@ -73,6 +73,14 @@ test('per-work notify / auto-download switches and ntfy settings (dashboard righ
   assert.deepEqual(await (await call('GET', '/v2/work-prefs')).json(), {});
   assert.deepEqual((await (await fetch(`${url.replace('/api', '')}/internal/watch-targets`, { headers: { 'x-internal-token': 'tok' } })).json()).works, []);
 
+  // The same switches through the client the desktop reader uses.
+  c.auth = { username: 'erin', credential: (made as { credential: string }).credential };
+  await c.postValues({ 21: { number: 1, chapterid: 1, location: 0, timestamp: 1_700_000_002_000, seq: 0 } });
+  await c.setWorkPrefs([21], { notify: true, download: 'regular' });
+  assert.deepEqual(await c.workPrefs(), { 21: { notify: true, download: 'regular' } });
+  assert.deepEqual(await c.deleteWorks([21]), { deleted: 1 });
+  assert.deepEqual(await c.workPrefs(), {});
+
   // Clearing ntfy settings.
   assert.deepEqual(await (await call('PUT', '/v2/ntfy', { url: '', topic: '', token: '' })).json(), { url: '', topic: '', hasToken: false });
   await app.close();

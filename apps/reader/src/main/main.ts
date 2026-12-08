@@ -157,6 +157,8 @@ function wirePage(wc: WebContents) {
     if (p.linkURL) {
       const inAo3 = isAo3Url(p.linkURL);
       items.push({ label: 'Open link', click: () => void wc.loadURL(p.linkURL) });
+      const linkedWork = inAo3 ? workIdFromUrl(p.linkURL) : null;
+      if (linkedWork) items.push({ label: 'Tracking options…', click: () => void showWorkMenu(linkedWork, p.linkText) });
       if (inAo3 && readingListKey(p.linkURL)) {
         const inList = engine.inReadingList(p.linkURL);
         items.push({ label: inList ? 'Remove from reading list' : 'Add to reading list', click: () => toggleReadingList(p.linkURL) });
@@ -177,6 +179,8 @@ function wirePage(wc: WebContents) {
         { type: 'separator' },
         { label: engine.inReadingList(wc.getURL()) ? 'Remove page from reading list' : 'Add page to reading list', click: () => toggleReadingList(wc.getURL()) },
       );
+      const here = workIdFromUrl(wc.getURL());
+      if (here) items.push({ label: 'Tracking options…', click: () => void showWorkMenu(here, wc.getTitle().split(' - ')[0]) });
     }
     if (p.isEditable) items.unshift({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { type: 'separator' });
     if (!app.isPackaged) items.push({ type: 'separator' }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
@@ -198,6 +202,36 @@ async function applyFontSize() {
   if (fontCssKey) { const k = fontCssKey; fontCssKey = null; await wc.removeInsertedCSS(k).catch(() => {}); }
   wc.setZoomFactor(wholePage ? size / 100 : 1);
   if (!wholePage && size !== 100) fontCssKey = await wc.insertCSS(`#workskin, #chapters, .userstuff { font-size: ${size}% !important; }`);
+}
+
+/**
+ * Right-click menu for a work: stop tracking it, get an ntfy message when it updates, or have the
+ * tracker save it as an EPUB into the regular or adult library. The switches live on the sync server.
+ */
+async function showWorkMenu(workId: number, title?: string) {
+  let prefs: Record<string, { notify: boolean; download: 'regular' | 'adult' | null }>;
+  try { prefs = await engine.workPrefs(); } catch (e) {
+    toUi('toast', `Can't reach your sync server: ${(e as Error).message}`);
+    return;
+  }
+  const cur = prefs[String(workId)] ?? { notify: false, download: null };
+  const set = (patch: { notify?: boolean; download?: 'regular' | 'adult' | null }, ok: string) => {
+    engine.setWorkPrefs(workId, patch).then(() => toUi('toast', ok)).catch((e: Error) => toUi('toast', `Couldn't save: ${e.message}`));
+  };
+  const radio = (label: string, value: 'regular' | 'adult' | null): Electron.MenuItemConstructorOptions => ({
+    label, type: 'radio', checked: cur.download === value,
+    click: () => set({ download: value }, value ? `Saving to the ${value} library whenever it updates` : 'Auto-download off'),
+  });
+  Menu.buildFromTemplate([
+    { label: title ? (title.length > 48 ? `${title.slice(0, 47)}…` : title) : `Work ${workId}`, enabled: false },
+    { type: 'separator' },
+    { label: 'Notify me on updates', type: 'checkbox', checked: cur.notify, click: () => set({ notify: !cur.notify }, cur.notify ? 'Notifications off' : 'You\u2019ll get an ntfy message when it updates') },
+    { label: 'Auto-download as EPUB', submenu: [radio('Regular library', 'regular'), radio('Adult library', 'adult'), { type: 'separator' }, radio('Off', null)] },
+    { type: 'separator' },
+    { label: 'Remove from tracked', click: () => {
+      engine.forgetWork(workId).then(() => { pushState(); pushReadingList(); toUi('toast', 'No longer tracked'); }).catch((e: Error) => toUi('toast', `Couldn't remove: ${e.message}`));
+    } },
+  ]).popup({ window: win });
 }
 
 function toggleReadingList(url: string) {
@@ -318,6 +352,7 @@ function wireIpc() {
   ipcMain.handle('ui:toggleReadingList', () => toggleReadingList(page.webContents.getURL()));
   ipcMain.handle('ui:font', (_e, delta: number) => setFont(delta === 0 ? 100 : prefs().fontSize + delta));
 
+  ipcMain.handle('ui:workMenu', (_e, id: number, title?: string) => { if (Number.isInteger(id) && id > 0) void showWorkMenu(id, title); });
   ipcMain.handle('ui:readingList:refresh', () => void rl.refresh(true));
   ipcMain.handle('ui:readingList:remove', (_e, key: string) => { engine.removeFromReadingList(key); pushReadingList(); scheduleSync(3000); });
   ipcMain.handle('ui:readingList:favourite', (_e, key: string) => {

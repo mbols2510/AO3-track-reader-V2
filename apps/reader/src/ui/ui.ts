@@ -386,7 +386,12 @@ function card(i: ReadingListItem) {
   el.dataset.key = i.key;
   el.dataset.id = String(i.id ?? '');
   el.onclick = () => nav('open', i.continueUrl);
-  el.onkeydown = (e) => { if (e.key === 'Enter') nav('open', i.continueUrl); };
+  el.onkeydown = (e) => {
+    if (e.key === 'Enter') nav('open', i.continueUrl);
+    if (i.kind === 'work' && i.id && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { e.preventDefault(); void api.invoke('ui:workMenu', i.id, i.title); }
+  };
+  // Right-click a work: stop tracking it, notify on updates, auto-download as EPUB.
+  if (i.kind === 'work' && i.id) el.oncontextmenu = (e) => { e.preventDefault(); void api.invoke('ui:workMenu', i.id, i.title); };
   return el;
 }
 

@@ -7,7 +7,7 @@ import type { StoredWorkChapter, WorkChapter } from './types.ts';
 import { isAhead, isAheadOrEqual } from './location.ts';
 import { readingListKey } from './ao3url.ts';
 import { ListFilterSet } from './filters.ts';
-import { TrackSyncClient, SyncHttpError, type Credentials } from './syncclient.ts';
+import { TrackSyncClient, SyncHttpError, type Credentials, type DownloadCategory } from './syncclient.ts';
 import type { FetchLike } from './ao3client.ts';
 
 export interface SyncState {
@@ -111,6 +111,30 @@ export class SyncEngine {
     if (!this.state.unsynced.includes(key)) this.state.unsynced.push(key);
     this.changed();
     return true;
+  }
+
+  /** Notify / auto-download switches for every work that has one (needs a TrackSync 2.4+ server). */
+  async workPrefs() {
+    const c = this.client();
+    if (!c) throw new Error('Sign in to a sync server first');
+    return c.workPrefs();
+  }
+
+  async setWorkPrefs(id: number, patch: { notify?: boolean; download?: DownloadCategory | null }) {
+    const c = this.client();
+    if (!c) throw new Error('Sign in to a sync server first');
+    await c.setWorkPrefs([id], patch);
+  }
+
+  /** Stop tracking a work: forget its reading position here and on the server (and so on every device). */
+  async forgetWork(id: number) {
+    const key = String(id);
+    const c = this.client();
+    if (!c) throw new Error('Sign in to a sync server first');
+    await c.deleteWorks([id]);
+    delete this.state.works[key];
+    this.state.unsynced = this.state.unsynced.filter((k) => k !== key);
+    this.changed();
   }
 
   // ---------- reading list ----------

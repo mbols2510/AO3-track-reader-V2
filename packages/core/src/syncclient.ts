@@ -34,6 +34,9 @@ export function normaliseApiBase(input: string): string {
  * Client for the Ao3Track sync protocol. Works against both the original
  * wenchy.net service and the revived tracksync server.
  */
+export type DownloadCategory = 'regular' | 'adult';
+export interface WorkPref { notify: boolean; download: DownloadCategory | null }
+
 export class TrackSyncClient {
   auth: Credentials | null = null;
   constructor(public baseUrl: string, private readonly fetchImpl: FetchLike = (u, i) => fetch(u, i)) {
@@ -93,6 +96,20 @@ export class TrackSyncClient {
   /** Reading positions deleted on the server since `after` ({ workid: deletedAt }). TrackSync 2.2+ only. */
   deletedWorks(after = 0): Promise<Record<string, number>> {
     return this.call<Record<string, number>>('GET', `/v2/deleted-works?after=${after}`);
+  }
+
+  /** Per-work "notify on update" / "auto-download" switches. TrackSync 2.4+ only. */
+  workPrefs(): Promise<Record<string, WorkPref>> {
+    return this.call<Record<string, WorkPref>>('GET', '/v2/work-prefs');
+  }
+
+  setWorkPrefs(ids: number[], patch: { notify?: boolean; download?: DownloadCategory | null }): Promise<{ updated: number }> {
+    return this.call<{ updated: number }>('POST', '/v2/work-prefs', { ids, ...patch });
+  }
+
+  /** Forget reading positions on the server (they disappear from every device at its next sync). TrackSync 2.2+ only. */
+  deleteWorks(ids: number[]): Promise<{ deleted: number }> {
+    return this.call<{ deleted: number }>('POST', '/v2/works/delete', { ids });
   }
 
   syncReadingList(body: ReadingListSync): Promise<ReadingListSync> {

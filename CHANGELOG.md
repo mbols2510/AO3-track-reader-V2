@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0 — 2026-12-08
+
+### New
+- **Desktop reader: track, notify and auto-download without the dashboard.** Right-click a work in the reading list (or press the context-menu key), a work link on AO3, or the page of the work you're reading, and choose *Tracking options…*: *Notify me on updates*, *Auto-download as EPUB* (Regular / Adult library, or Off) and *Remove from tracked*. The dashboard keeps the same options. Needs the 2.4+ servers.
+
+### Upgrading
+- **Servers:** unchanged since 2.4.1.
+- **Reader:** run `ArchiveTrackReader-2.5.0-x64.msi`.
+
 ## 2.4.1 — 2026-12-08
 
 ### Fixes

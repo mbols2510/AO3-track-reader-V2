@@ -152,13 +152,11 @@ function wirePage(wc: WebContents) {
   wc.on('did-stop-loading', () => toUi('page', { loading: false, title: wc.getTitle(), url: wc.getURL() }));
   wc.on('did-fail-load', (_e, code, desc, url, isMain) => { if (isMain && code !== -3) toUi('page', { loading: false, error: `${desc} (${code})`, url }); });
 
-  wc.on('context-menu', (_e, p) => {
+  wc.on('context-menu', async (_e, p) => {
     const items: Electron.MenuItemConstructorOptions[] = [];
     if (p.linkURL) {
       const inAo3 = isAo3Url(p.linkURL);
       items.push({ label: 'Open link', click: () => void wc.loadURL(p.linkURL) });
-      const linkedWork = inAo3 ? workIdFromUrl(p.linkURL) : null;
-      if (linkedWork) items.push({ label: 'Tracking options…', click: () => void showWorkMenu(linkedWork, p.linkText) });
       if (inAo3 && readingListKey(p.linkURL)) {
         const inList = engine.inReadingList(p.linkURL);
         items.push({ label: inList ? 'Remove from reading list' : 'Add to reading list', click: () => toggleReadingList(p.linkURL) });
@@ -179,8 +177,13 @@ function wirePage(wc: WebContents) {
         { type: 'separator' },
         { label: engine.inReadingList(wc.getURL()) ? 'Remove page from reading list' : 'Add page to reading list', click: () => toggleReadingList(wc.getURL()) },
       );
-      const here = workIdFromUrl(wc.getURL());
-      if (here) items.push({ label: 'Tracking options…', click: () => void showWorkMenu(here, wc.getTitle().split(' - ')[0]) });
+
+    }
+    // Works you track (a link to one, or the page you're on) get their options right in this menu.
+    const target = p.linkURL ? (isAo3Url(p.linkURL) ? workIdFromUrl(p.linkURL) : null) : (!p.selectionText ? workIdFromUrl(wc.getURL()) : null);
+    if (target) {
+      const cur = await workPrefsFor(target);
+      if (cur) items.push({ type: 'separator' }, ...trackingItems(target, cur));
     }
     if (p.isEditable) items.unshift({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { type: 'separator' });
     if (!app.isPackaged) items.push({ type: 'separator' }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
@@ -204,34 +207,44 @@ async function applyFontSize() {
   if (!wholePage && size !== 100) fontCssKey = await wc.insertCSS(`#workskin, #chapters, .userstuff { font-size: ${size}% !important; }`);
 }
 
+type WorkPrefs = { notify: boolean; download: 'regular' | 'adult' | null };
+
+/** Prefs for one work from the sync server, or null if it can't be reached quickly (menus must not hang). */
+async function workPrefsFor(workId: number): Promise<WorkPrefs | null> {
+  try {
+    const all = await Promise.race([engine.workPrefs(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 2500))]);
+    return all[String(workId)] ?? { notify: false, download: null };
+  } catch { return null; }
+}
+
 /**
- * Right-click menu for a work: stop tracking it, get an ntfy message when it updates, or have the
- * tracker save it as an EPUB into the regular or adult library. The switches live on the sync server.
+ * Menu entries for a work, shown directly in the right-click menu (no submenu): notify on updates,
+ * save as EPUB to the regular or adult library (at most one; click the ticked one to switch it off),
+ * and stop tracking. The switches live on the sync server.
  */
-async function showWorkMenu(workId: number, title?: string) {
-  let prefs: Record<string, { notify: boolean; download: 'regular' | 'adult' | null }>;
-  try { prefs = await engine.workPrefs(); } catch (e) {
-    toUi('toast', `Can't reach your sync server: ${(e as Error).message}`);
-    return;
-  }
-  const cur = prefs[String(workId)] ?? { notify: false, download: null };
+function trackingItems(workId: number, cur: WorkPrefs): Electron.MenuItemConstructorOptions[] {
   const set = (patch: { notify?: boolean; download?: 'regular' | 'adult' | null }, ok: string) => {
     engine.setWorkPrefs(workId, patch).then(() => toUi('toast', ok)).catch((e: Error) => toUi('toast', `Couldn't save: ${e.message}`));
   };
-  const radio = (label: string, value: 'regular' | 'adult' | null): Electron.MenuItemConstructorOptions => ({
-    label, type: 'radio', checked: cur.download === value,
-    click: () => set({ download: value }, value ? `Saving to the ${value} library whenever it updates` : 'Auto-download off'),
+  const library = (value: 'regular' | 'adult', label: string): Electron.MenuItemConstructorOptions => ({
+    label, type: 'checkbox', checked: cur.download === value,
+    click: () => cur.download === value ? set({ download: null }, 'Auto-download off') : set({ download: value }, `Saving to the ${value} library whenever it updates`),
   });
-  Menu.buildFromTemplate([
-    { label: title ? (title.length > 48 ? `${title.slice(0, 47)}…` : title) : `Work ${workId}`, enabled: false },
-    { type: 'separator' },
+  return [
     { label: 'Notify me on updates', type: 'checkbox', checked: cur.notify, click: () => set({ notify: !cur.notify }, cur.notify ? 'Notifications off' : 'You\u2019ll get an ntfy message when it updates') },
-    { label: 'Auto-download as EPUB', submenu: [radio('Regular library', 'regular'), radio('Adult library', 'adult'), { type: 'separator' }, radio('Off', null)] },
-    { type: 'separator' },
+    library('regular', 'Auto-download EPUB to Regular library'),
+    library('adult', 'Auto-download EPUB to Adult library'),
     { label: 'Remove from tracked', click: () => {
       engine.forgetWork(workId).then(() => { pushState(); pushReadingList(); toUi('toast', 'No longer tracked'); }).catch((e: Error) => toUi('toast', `Couldn't remove: ${e.message}`));
     } },
-  ]).popup({ window: win });
+  ];
+}
+
+async function showWorkMenu(workId: number, title?: string) {
+  const cur = await workPrefsFor(workId);
+  if (!cur) { toUi('toast', 'Can\u2019t reach your sync server right now'); return; }
+  const name = title ? (title.length > 48 ? `${title.slice(0, 47)}\u2026` : title) : `Work ${workId}`;
+  Menu.buildFromTemplate([{ label: name, enabled: false }, { type: 'separator' }, ...trackingItems(workId, cur)]).popup({ window: win });
 }
 
 function toggleReadingList(url: string) {

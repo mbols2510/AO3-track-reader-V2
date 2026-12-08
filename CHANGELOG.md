@@ -1,9 +1,14 @@
 # Changelog
 
+## 2.5.1 — 2026-12-08
+
+### Fixes
+- **Reader: the tracking options are now right in the right-click menu** instead of behind *Tracking options…*, and the auto-download choice no longer shows *Regular* and *Off* both ticked. Regular and Adult are two ticks of which at most one is on; click the ticked one to switch it off.
+
 ## 2.5.0 — 2026-12-08
 
 ### New
-- **Desktop reader: track, notify and auto-download without the dashboard.** Right-click a work in the reading list (or press the context-menu key), a work link on AO3, or the page of the work you're reading, and choose *Tracking options…*: *Notify me on updates*, *Auto-download as EPUB* (Regular / Adult library, or Off) and *Remove from tracked*. The dashboard keeps the same options. Needs the 2.4+ servers.
+- **Desktop reader: track, notify and auto-download without the dashboard.** Right-click a work in the reading list (or press the context-menu key), a work link on AO3, or the page of the work you're reading: *Notify me on updates*, *Auto-download EPUB to Regular / Adult library* and *Remove from tracked*. The dashboard keeps the same options. Needs the 2.4+ servers.
 
 ### Upgrading
 - **Servers:** unchanged since 2.4.1.

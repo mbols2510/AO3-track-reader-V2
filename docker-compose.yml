@@ -49,8 +49,14 @@ services:
       # Lets desktop readers find and download new versions (read-only token; see .env.example).
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_REPO: ${GITHUB_REPO-mbols2510/AO3-track-reader-V2}
+      # Auto-download: finished EPUBs are written to these folders (mounted below).
+      LIBRARY_DIR_REGULAR: /library/regular
+      LIBRARY_DIR_ADULT: /library/adult
+      WATCH_INTERVAL_MINUTES: ${WATCH_INTERVAL_MINUTES:-60}
     volumes:
       - tracker-data:/data
+      - ${LIBRARY_REGULAR:-./library/regular}:/library/regular
+      - ${LIBRARY_ADULT:-./library/adult}:/library/adult
     depends_on:
       tracksync:
         condition: service_healthy

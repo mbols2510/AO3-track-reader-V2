@@ -24,6 +24,13 @@ export function loadConfig(env = process.env) {
     /** Testing only: point at a fake AO3. */
     ao3Origin: env.AO3_ORIGIN || undefined,
     userAgent: env.USER_AGENT || 'Ao3Track/2.0 (self-hosted personal reading tracker)',
+    /** Where finished EPUBs go, one folder per category. Unset = downloads for that category are off. */
+    libraryDirs: {
+      regular: env.LIBRARY_DIR_REGULAR ? resolve(env.LIBRARY_DIR_REGULAR) : null,
+      adult: env.LIBRARY_DIR_ADULT ? resolve(env.LIBRARY_DIR_ADULT) : null,
+    },
+    /** How often watched works (notify / auto-download) are checked for updates; 0 turns the watcher off. */
+    watchIntervalMs: num(env.WATCH_INTERVAL_MINUTES, 60) * 60_000,
     downloadsDir: env.DOWNLOADS_DIR ? resolve(env.DOWNLOADS_DIR) : null,
     /** When set, /api/* requires this key (X-Api-Key header or Bearer token). Set it before exposing the tracker to the internet. */
     apiKey: env.API_KEY || null,

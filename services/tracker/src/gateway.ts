@@ -18,6 +18,18 @@ export class Gateway {
 
   constructor(private cache: MetaCache, private config: Config, fetchImpl?: FetchLike) {
     this.limiter = new Ao3RateLimiter(config.limiter);
+    // A restart must not wipe a rate-limit penalty: remember it, and put it back on boot.
+    try {
+      const saved = JSON.parse(cache.getKv('limiter') ?? 'null') as { pausedUntil?: number; consecutiveRateLimits?: number } | null;
+      if (saved) this.limiter.restore(saved);
+    } catch { /* unreadable state is as good as none */ }
+    let lastSaved = '';
+    this.limiter.onStatus((s) => {
+      const state = JSON.stringify({ pausedUntil: s.pausedUntil, consecutiveRateLimits: s.consecutiveRateLimits });
+      if (state === lastSaved) return;
+      lastSaved = state;
+      try { cache.setKv('limiter', state); } catch { /* cache closed */ }
+    });
     this.client = new Ao3Client({
       limiter: this.limiter,
       fetch: fetchImpl,
@@ -27,8 +39,28 @@ export class Gateway {
     });
   }
 
-  isFresh(fetchedAt: number, maxAgeMs = this.config.cacheTtlMs) {
-    return Date.now() - fetchedAt < maxAgeMs;
+  /**
+   * Works AO3 keeps not showing us (restricted, deleted) back off exponentially, up to 32× the
+   * normal interval, instead of costing a search slot and a page fetch every refresh.
+   */
+  isFresh(fetchedAt: number, maxAgeMs = this.config.cacheTtlMs, misses = 0) {
+    return Date.now() - fetchedAt < maxAgeMs * 2 ** Math.min(misses, 5);
+  }
+
+  /** Fetch (and wait for) every work whose cached copy is older than maxAgeMs. Used by the update watcher. */
+  async refresh(ids: number[], maxAgeMs: number, priority: Priority = 'low'): Promise<void> {
+    const unique = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0);
+    const cached = this.cache.getWorks(unique);
+    const stale = unique.filter((id) => {
+      const c = cached.get(id);
+      return !c || !this.isFresh(c.fetchedAt, maxAgeMs, c.attempts);
+    });
+    if (stale.length) await this.request(stale, priority);
+  }
+
+  /** The "Download → HTML" file AO3 serves for a work, fetched through the shared limiter at the lowest priority. */
+  downloadHtml(workid: number): Promise<string> {
+    return this.client.getHtml(`/downloads/${workid}/work.html`, 'idle');
   }
 
   /** Queue ids for fetching; resolves when they've been attempted. */
@@ -96,7 +128,7 @@ export class Gateway {
     const cached = this.cache.getWorks(unique);
     const stale = unique.filter((id) => {
       const c = cached.get(id);
-      return !c || !this.isFresh(c.fetchedAt, opts.maxAgeMs);
+      return !c || !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts);
     });
     if (stale.length && !opts.cacheOnly) {
       const done = this.request(stale, opts.priority ?? 'low');
@@ -109,7 +141,7 @@ export class Gateway {
       if (c?.meta) works.push(c.meta);
       else if (c?.status === 'missing') missing.push(id);
       else pending.push(id);
-      if (!opts.cacheOnly && c && !this.isFresh(c.fetchedAt, opts.maxAgeMs) && !pending.includes(id)) pending.push(id);
+      if (!opts.cacheOnly && c && !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts) && !pending.includes(id)) pending.push(id);
     }
     return { works, missing, pending, limiter: this.limiter.status() };
   }

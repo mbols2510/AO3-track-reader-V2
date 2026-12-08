@@ -42,6 +42,8 @@ CMD ["node", "server.js"]
 
 # ---------- Tracker: rate-limited AO3 gateway + metadata cache ----------
 FROM runtime AS tracker
+# Fonts for generated EPUB covers (titles in Japanese, Chinese, Cyrillic, ...).
+RUN apk add --no-cache font-noto font-noto-cjk
 COPY --from=build --chown=node:node /src/services/tracker/dist ./
 # Serve the browser extension so it's easy to grab from any device on your network.
 COPY --from=build --chown=node:node /src/apps/extension/dist/ao3track-extension-*.zip ./downloads/

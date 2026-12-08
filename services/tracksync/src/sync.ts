@@ -104,6 +104,7 @@ export class SyncStore {
         const id = int(raw, -1);
         if (id <= 0) continue;
         n += Number(this.s.get('DELETE FROM works WHERE userid = ? AND id = ?').run(userid, id).changes);
+        this.s.get('DELETE FROM work_prefs WHERE userid = ? AND workid = ?').run(userid, id);
         this.s.get('INSERT OR REPLACE INTO deleted_works (userid, id, timestamp) VALUES (?, ?, ?)').run(userid, id, now);
       }
     });

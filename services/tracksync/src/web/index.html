@@ -93,6 +93,25 @@
           <output id="import-out" class="out"></output>
         </article>
 
+        <article class="card" id="ntfy-card">
+          <h2>Update notifications <span class="muted">(ntfy)</span></h2>
+          <p>Get a push message when a work you're watching gets a new chapter. Right-click a work under <strong>Works tracked</strong> and choose <em>Notify me on updates</em>.</p>
+          <form id="form-ntfy" class="stack">
+            <label>ntfy server <input name="url" type="url" inputmode="url" placeholder="https://ntfy.example.com" autocomplete="off"></label>
+            <div class="row">
+              <label>Topic <input name="topic" placeholder="ao3-updates" autocomplete="off" maxlength="64"></label>
+              <label>Access token <span class="muted">(only if the server needs one)</span> <input name="token" type="password" autocomplete="off" placeholder=""></label>
+            </div>
+            <p class="err" data-for="url"></p><p class="err" data-for="topic"></p>
+            <div class="row actions">
+              <button class="primary" type="submit">Save</button>
+              <button type="button" id="ntfy-test">Send test</button>
+              <button type="button" class="ghost" id="ntfy-clear">Turn off</button>
+            </div>
+            <output id="ntfy-out" class="out" role="status"></output>
+          </form>
+        </article>
+
         <article class="card">
           <h2>Change password</h2>
           <form id="form-pw" class="stack">
@@ -106,7 +125,8 @@
 
         <article class="card wide" id="works-card">
           <div class="card-head"><h2>Works tracked</h2><input id="w-filter" type="search" placeholder="Filter…"></div>
-          <p class="hint">Every work you have a saved reading position for. Deleting one forgets where you were in it, on every device at their next sync. If you read it again later, it's tracked again.</p>
+          <p class="hint">Every work you have a saved reading position for. <strong>Right-click</strong> a work (or use <span aria-hidden="true">⋯</span>) to stop tracking it, get an ntfy message when it updates, or save it as an EPUB automatically. Removing a work forgets where you were in it, on every device at their next sync; if you read it again later, it's tracked again.</p>
+          <p class="notice" id="w-notice" hidden></p>
           <div class="toolbar">
             <label class="check"><input type="checkbox" id="w-all"> Select all shown</label>
             <button id="w-delete" disabled>Delete selected</button>
@@ -123,6 +143,7 @@
     </section>
   </main>
   <footer>Ao3Track is an unofficial tool and is not affiliated with the Archive of Our Own or the OTW.</footer>
+  <div id="ctx" class="ctx" role="menu" aria-label="Work actions" hidden></div>
   <script src="app.js" type="module"></script>
 </body>
 </html>

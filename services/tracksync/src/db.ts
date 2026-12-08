@@ -79,6 +79,20 @@ export function openDb(path: string): Db {
       timestamp INTEGER NOT NULL,
       UNIQUE (userid, data)
     );
+    -- Per tracked work: tell me on ntfy when it updates, and/or save it as an EPUB into a library.
+    CREATE TABLE IF NOT EXISTS work_prefs (
+      userid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workid INTEGER NOT NULL,
+      notify INTEGER NOT NULL DEFAULT 0,
+      download TEXT CHECK (download IN ('regular', 'adult')),
+      PRIMARY KEY (userid, workid)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS user_ntfy (
+      userid INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      url TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      token TEXT
+    );
     CREATE TABLE IF NOT EXISTS error_reports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       received INTEGER NOT NULL,

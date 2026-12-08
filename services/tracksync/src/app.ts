@@ -12,8 +12,9 @@ import { randomUUID } from 'node:crypto';
 import type { Db } from './db.ts';
 import { Auth, MIN_PW_SIZE, PW_SIZE_MSG, verifyPassword, type UserRow } from './auth.ts';
 import { SyncStore } from './sync.ts';
+import { PrefsStore } from './prefs.ts';
 import type { Config } from './config.ts';
-import { exportFromSyncServer, isAccountExport, normaliseWorks, type AccountExport } from '@ao3track/core';
+import { exportFromSyncServer, isAccountExport, normaliseWorks, normaliseNtfy, sendNtfy, type AccountExport } from '@ao3track/core';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -53,6 +54,7 @@ export async function buildApp(db: Db, config: Config): Promise<FastifyInstance>
   });
   const auth = new Auth(db);
   const store = new SyncStore(db);
+  const prefs = new PrefsStore(db);
   const loginLimiter = new AttemptLimiter();
 
   await app.register(formbody);
@@ -273,6 +275,64 @@ export async function buildApp(db: Db, config: Config): Promise<FastifyInstance>
     return { deleted: store.deleteWorks(req.user!.id, ids.slice(0, 5000) as number[]) };
   });
 
+  // ---- per-work notify / auto-download, and ntfy settings -----------------
+  /** Ask the tracker to look at watched works now (best effort; it also checks on its own schedule). */
+  const pokeTracker = () => {
+    if (!config.trackerUrl) return;
+    void fetch(`${config.trackerUrl}/api/watch/run`, { method: 'POST', headers: config.internalToken ? { 'x-internal-token': config.internalToken } : {}, signal: AbortSignal.timeout(5000) }).catch(() => {});
+  };
+
+  app.get('/api/v2/work-prefs', { preHandler: requireUser }, async (req) => prefs.all(req.user!.id));
+
+  app.post('/api/v2/work-prefs', { preHandler: requireUser }, async (req, reply) => {
+    const b = (req.body ?? {}) as { ids?: unknown };
+    if (!Array.isArray(b.ids) || !b.ids.length) return reply.code(400).send({ error: 'No works given.' });
+    const { patch, error } = PrefsStore.parsePatch(req.body);
+    if (error) return reply.code(400).send({ error });
+    if (patch.notify === undefined && patch.download === undefined) return reply.code(400).send({ error: 'Nothing to change.' });
+    const n = prefs.set(req.user!.id, b.ids.slice(0, 5000).map(Number), patch);
+    if (patch.notify || patch.download) pokeTracker();
+    return { updated: n };
+  });
+
+  app.get('/api/v2/ntfy', { preHandler: requireUser }, async (req) => {
+    const n = prefs.getNtfy(req.user!.id);
+    return n ? { url: n.url, topic: n.topic, hasToken: !!n.token } : { url: '', topic: '', hasToken: false };
+  });
+
+  app.put('/api/v2/ntfy', { preHandler: requireUser }, async (req, reply) => {
+    const b = (req.body ?? {}) as { url?: string; topic?: string; token?: string | null };
+    const { target, errors } = normaliseNtfy(b);
+    if (Object.keys(errors).length) return reply.code(400).send({ errors });
+    if (!target) { prefs.clearNtfy(req.user!.id); return { url: '', topic: '', hasToken: false }; }
+    prefs.setNtfy(req.user!.id, { url: target.url, topic: target.topic, token: b.token === undefined ? undefined : (b.token ?? '') });
+    const n = prefs.getNtfy(req.user!.id)!;
+    return { url: n.url, topic: n.topic, hasToken: !!n.token };
+  });
+
+  /** Sends a test message with the settings in the form (or the saved ones), so mistakes show up right away. */
+  app.post('/api/v2/ntfy/test', { preHandler: requireUser }, async (req, reply) => {
+    const b = (req.body ?? {}) as { url?: string; topic?: string; token?: string | null };
+    const saved = prefs.getNtfy(req.user!.id);
+    const { target, errors } = normaliseNtfy({ url: b.url ?? saved?.url, topic: b.topic ?? saved?.topic, token: b.token === undefined || b.token === '' ? saved?.token : b.token });
+    if (!target || Object.keys(errors).length) return reply.code(400).send({ error: Object.values(errors)[0] ?? 'Fill in the ntfy server and topic first.' });
+    try {
+      await sendNtfy(target, { title: 'Ao3Track', message: `Notifications work, ${req.user!.username}.`, tags: ['white_check_mark'] });
+      return { ok: true };
+    } catch (e) {
+      return reply.code(502).send({ error: `Couldn't reach ntfy: ${(e as Error).message}` });
+    }
+  });
+
+  /** Which libraries the tracker has folders for, so the dashboard can say why auto-download does nothing. */
+  app.get('/api/v2/watch-info', { preHandler: requireUser }, async () => {
+    if (!config.trackerUrl) return { tracker: false };
+    const r = await fetch(`${config.trackerUrl}/api/status`, { headers: config.internalToken ? { 'x-internal-token': config.internalToken } : {}, signal: AbortSignal.timeout(5000) }).catch(() => null);
+    if (!r?.ok) return { tracker: false };
+    const w = ((await r.json()) as { watcher?: { enabled: boolean; libraries: { regular: boolean; adult: boolean }; lastDownloadError: string | null } }).watcher;
+    return { tracker: true, watcher: w?.enabled ?? false, libraries: w?.libraries ?? { regular: false, adult: false }, lastDownloadError: w?.lastDownloadError ?? null };
+  });
+
   /** Positions deleted in the dashboard since `after`, so apps can forget them too. */
   app.get('/api/v2/deleted-works', { preHandler: requireUser }, async (req) => store.deletedWorks(req.user!.id, after(req)));
 
@@ -291,6 +351,11 @@ export async function buildApp(db: Db, config: Config): Promise<FastifyInstance>
   app.get('/internal/reading-list-targets', async (req, reply) => {
     if (!config.internalToken || req.headers['x-internal-token'] !== config.internalToken) return reply.code(404).send();
     return store.allReadingListTargets();
+  });
+
+  app.get('/internal/watch-targets', async (req, reply) => {
+    if (!config.internalToken || req.headers['x-internal-token'] !== config.internalToken) return reply.code(404).send();
+    return { works: prefs.watchTargets() };
   });
 
   app.get('/healthz', async () => ({ ok: true }));

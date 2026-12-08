@@ -7,6 +7,8 @@ import { MetaCache } from './cache.ts';
 import { Gateway } from './gateway.ts';
 import { Refresher } from './refresher.ts';
 import { UpdateChecker } from './updates.ts';
+import { Downloader } from './downloader.ts';
+import { Watcher } from './watcher.ts';
 import type { Config } from './config.ts';
 
 const same = (a: string, b: string) => {
@@ -14,14 +16,16 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export type TrackerApp = FastifyInstance & { gateway: Gateway; refresher: Refresher; updates: UpdateChecker };
+export type TrackerApp = FastifyInstance & { gateway: Gateway; refresher: Refresher; updates: UpdateChecker; watcher: Watcher; downloader: Downloader };
 
-export async function buildApp(config: Config, fetchImpl?: FetchLike, githubFetch?: typeof fetch): Promise<TrackerApp> {
+export async function buildApp(config: Config, fetchImpl?: FetchLike, githubFetch?: typeof fetch, extras: { ntfyFetch?: typeof fetch; imageFetch?: typeof fetch } = {}): Promise<TrackerApp> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
   const cache = new MetaCache(config.dbPath);
   const gw = new Gateway(cache, config, fetchImpl);
   const refresher = new Refresher(gw, config, app.log);
   const updates = new UpdateChecker(config, githubFetch);
+  const downloader = new Downloader(gw, cache, config, app.log, extras.imageFetch);
+  const watcher = new Watcher(gw, cache, downloader, config, app.log, extras.ntfyFetch);
 
   gw.limiter.onStatus((s) => {
     if (s.pausedUntil && s.consecutiveRateLimits) app.log.warn({ until: new Date(s.pausedUntil).toISOString() }, 'AO3 rate limit reached — pausing all requests');
@@ -83,11 +87,22 @@ export async function buildApp(config: Config, fetchImpl?: FetchLike, githubFetc
     limiter: gw.limiter.status(),
     lastError: gw.lastError,
     cache: cache.stats(),
+    watcher: {
+      enabled: watcher.enabled && config.watchIntervalMs > 0, running: watcher.running, lastRun: watcher.lastRun, lastResult: watcher.lastResult, intervalMinutes: config.watchIntervalMs / 60_000,
+      libraries: { regular: !!config.libraryDirs.regular, adult: !!config.libraryDirs.adult },
+      lastDownloadError: downloader.lastError, lastSaved: downloader.lastSaved, booksSaved: downloader.total,
+    },
     refresher: { enabled: !!(config.tracksyncUrl && config.internalToken && config.refreshIntervalMs), running: refresher.running, lastRun: refresher.lastRun, lastResult: refresher.lastResult, intervalHours: config.refreshIntervalMs / 3600_000 },
   }));
 
   app.post('/api/refresh', async () => {
     void refresher.runOnce();
+    return { started: true };
+  });
+
+  /** Check the watched works now (TrackSync calls this when someone turns on notifications or auto-download). */
+  app.post('/api/watch/run', async (req) => {
+    void watcher.runOnce({ quick: (req.query as Record<string, string | undefined>).full !== '1' });
     return { started: true };
   });
 
@@ -115,7 +130,7 @@ export async function buildApp(config: Config, fetchImpl?: FetchLike, githubFetc
     await app.register(fastifyStatic, { root: config.downloadsDir, prefix: '/downloads/', list: true });
   }
 
-  app.addHook('onReady', async () => refresher.start());
-  app.addHook('onClose', async () => { refresher.stop(); cache.close(); });
-  return Object.assign(app, { gateway: gw, refresher, updates }) as unknown as TrackerApp;
+  app.addHook('onReady', async () => { refresher.start(); watcher.start(); });
+  app.addHook('onClose', async () => { refresher.stop(); watcher.stop(); cache.close(); });
+  return Object.assign(app, { gateway: gw, refresher, updates, watcher, downloader }) as unknown as TrackerApp;
 }

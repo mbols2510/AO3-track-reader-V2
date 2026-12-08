@@ -1,6 +1,6 @@
 {
   "name": "@ao3track/tracker",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "type": "module",
   "description": "Rate-limited, caching AO3 gateway: work metadata and scheduled reading-list refresh",
@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@ao3track/core": "*",
+    "@fastify/static": "^10.1.4",
+    "@resvg/resvg-wasm": "^2.6.2",
     "fastify": "^5.12.5",
-    "@fastify/static": "^10.1.4"
+    "fflate": "^0.8.4"
   }
 }

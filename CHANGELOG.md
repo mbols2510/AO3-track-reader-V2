@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.4.0 — 2026-12-08
+
+### New
+- **Right-click a work in *Works tracked*** (or use its ⋯ button) to remove it, turn update notifications on, or choose auto-download. Right-clicking one of several selected works applies to all of them.
+- **ntfy notifications.** Set your ntfy server, topic and optional token under *Update notifications* in the dashboard (with a *Send test* button). Works with *Notify me on updates* get one message per new version, with a link to the work. Turning it on never sends a message for the current version.
+- **Auto-download as EPUB.** Choose *Regular library* or *Adult library* per work; the tracker downloads AO3's HTML, converts it to an EPUB with a generated cover (same look as Calibre's AO3 covers), tags and series metadata, and saves it as `<library>/<series or work title>/<work>.epub` (`02 - Title.epub` inside a series). Updated works overwrite their file. Set the folders with `LIBRARY_REGULAR` / `LIBRARY_ADULT` (see `.env.example`).
+
+### Fewer rate-limit hits
+- A rate-limit pause now survives a restart of the tracker.
+- After a pause the tracker runs at half speed for 10 minutes, and request spacing has a little random jitter.
+- Works AO3 keeps not showing (restricted or deleted) are retried less and less often instead of every refresh.
+- Downloads share the same queue but always go last, behind checks.
+
+### Upgrading
+- **Servers:** `docker compose pull && docker compose up -d`. To use auto-download, add the library volumes and `LIBRARY_DIR_*` variables from `docker-compose.yml` to your compose file.
+- **Reader / extension:** only the version number changed.
+
 ## 2.3.0 — 2026-10-06
 
 ### Enhancements

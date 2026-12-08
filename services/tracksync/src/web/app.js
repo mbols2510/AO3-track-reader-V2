@@ -118,8 +118,12 @@ $('#rl-filter').addEventListener('input', drawReadingList);
 
 // ---------- works tracked (reading positions) ----------
 let works = [];
+let prefs = {};           // workid -> { notify, download: 'regular' | 'adult' | null }
+let watchInfo = { tracker: false };
 const selected = new Set();
 const SHOW = 500;
+const LIBRARY_NAME = { regular: 'Regular', adult: 'Adult' };
+const pref = (id) => prefs[id] ?? { notify: false, download: null };
 async function refreshWorks() {
   let list;
   try {
@@ -135,6 +139,8 @@ async function refreshWorks() {
     ul.replaceChildren(li);
     throw err;
   }
+  call('GET', '/v2/work-prefs').then((p) => { prefs = p ?? {}; drawWorks(); }).catch(() => {});
+  call('GET', '/v2/watch-info').then((i) => { watchInfo = i ?? { tracker: false }; drawNotice(); }).catch(() => {});
   const known = new Map(works.map((w) => [w.id, w]));
   works = list.sort((a, b) => b.timestamp - a.timestamp)
     .map((w) => ({ ...w, title: known.get(w.id)?.title ?? null, meta: known.get(w.id)?.meta ?? '', total: known.get(w.id)?.total }));
@@ -177,13 +183,123 @@ function drawWorks() {
     const m = Object.assign(document.createElement('div'), { className: 'm', textContent: [`${where}${w.total ? ` of ${w.total}` : ''}`, w.meta].filter(Boolean).join(' · ') });
     const left = document.createElement('div'); left.append(a, m);
     const when = Object.assign(document.createElement('span'), { className: 'when', textContent: new Date(w.timestamp).toLocaleDateString(), title: 'Last read' });
-    const del = Object.assign(document.createElement('button'), { className: 'ghost del', textContent: 'Delete', title: 'Forget this reading position' });
-    del.addEventListener('click', () => deleteWorks([w.id]));
-    li.append(cb, left, when, del);
+    const p = pref(w.id);
+    const chips = Object.assign(document.createElement('div'), { className: 'chips' });
+    if (p.notify) chips.append(Object.assign(document.createElement('span'), { className: 'chip on', textContent: 'Notify', title: 'You get an ntfy message when this work updates' }));
+    if (p.download) chips.append(Object.assign(document.createElement('span'), { className: 'chip on', textContent: `EPUB · ${LIBRARY_NAME[p.download]}`, title: `Saved to the ${LIBRARY_NAME[p.download].toLowerCase()} library whenever it updates` }));
+    const more = Object.assign(document.createElement('button'), { className: 'ghost more-btn', textContent: '⋯', title: 'Actions (or right-click)', type: 'button' });
+    more.setAttribute('aria-haspopup', 'menu');
+    more.addEventListener('click', (e) => { const r = more.getBoundingClientRect(); openMenu(w.id, r.right, r.bottom, li, e.detail === 0); });
+    li.dataset.id = w.id;
+    li.append(cb, left, chips, when, more);
     ul.append(li);
   }
   if (items.length > SHOW) ul.insertAdjacentHTML('beforeend', `<li class="more">Showing the ${SHOW} most recently read of ${items.length}. Use the filter to find others.</li>`);
 }
+function drawNotice() {
+  const n = $('#w-notice');
+  const wanted = Object.values(prefs).filter((p) => p.download);
+  const missing = new Set(wanted.map((p) => p.download).filter((c) => watchInfo.tracker && !watchInfo.libraries?.[c]));
+  let msg = '';
+  if (wanted.length && !watchInfo.tracker) msg = 'Auto-download is switched on, but this server has no tracker connected, so nothing will be saved.';
+  else if (missing.size) msg = `Auto-download is set for the ${[...missing].map((c) => LIBRARY_NAME[c].toLowerCase()).join(' and ')} library, but the tracker has no folder for it. Set LIBRARY_DIR_${[...missing][0].toUpperCase()} in the tracker's settings.`;
+  else if (watchInfo.lastDownloadError) msg = `The last auto-download failed: ${watchInfo.lastDownloadError}`;
+  n.textContent = msg; n.hidden = !msg;
+}
+
+// ---------- right-click menu ----------
+const ctx = $('#ctx');
+let ctxFor = null;   // ids the open menu acts on
+const workName = (id) => works.find((w) => w.id === id)?.title ?? `Work ${id}`;
+
+async function setPrefs(ids, patch, okText) {
+  const o = $('#w-out');
+  const before = JSON.parse(JSON.stringify(prefs));
+  for (const id of ids) {
+    const next = { ...pref(id), ...patch };
+    if (!next.notify && !next.download) delete prefs[id]; else prefs[id] = next;
+  }
+  drawWorks(); drawNotice();
+  try {
+    await call('POST', '/v2/work-prefs', { ids, ...patch });
+    out(o, okText);
+    call('GET', '/v2/watch-info').then((i) => { watchInfo = i ?? watchInfo; drawNotice(); }).catch(() => {});
+  } catch (err) { prefs = before; drawWorks(); drawNotice(); out(o, err.message, false); }
+}
+
+function closeMenu(returnFocus = true) {
+  if (ctx.hidden) return;
+  ctx.hidden = true; ctx.replaceChildren();
+  document.querySelectorAll('.ctx-open').forEach((el) => el.classList.remove('ctx-open'));
+  if (returnFocus && ctx._opener) ctx._opener.focus?.();
+  ctx._opener = null; ctxFor = null;
+}
+
+function openMenu(id, x, y, row, viaKeyboard = false) {
+  // Right-clicking a selected row acts on the whole selection.
+  const ids = selected.has(id) && selected.size > 1 ? [...selected] : [id];
+  ctxFor = ids;
+  const cur = ids.map(pref);
+  const all = (f) => cur.every(f);
+  const many = ids.length > 1;
+  ctx.replaceChildren();
+  document.querySelectorAll('.ctx-open').forEach((el) => el.classList.remove('ctx-open'));
+  row?.classList.add('ctx-open');
+  ctx._opener = row?.querySelector('.more-btn') ?? null;
+
+  const add = (tag, props = {}) => { const el = Object.assign(document.createElement(tag), props); ctx.append(el); return el; };
+  const item = (label, { checked, role = 'menuitem', cls = '', hint = '', onClick, disabled = false }) => {
+    const b = add('button', { type: 'button', textContent: label, className: cls, disabled });
+    b.setAttribute('role', role); b.tabIndex = -1;
+    if (checked !== undefined) b.setAttribute('aria-checked', String(checked));
+    if (hint) b.append(Object.assign(document.createElement('small'), { textContent: hint }));
+    b.addEventListener('click', () => { closeMenu(false); onClick(); });
+    return b;
+  };
+
+  add('div', { className: 'ctx-title', textContent: many ? `${ids.length} works` : workName(id), title: many ? '' : workName(id) });
+  const notifyOn = all((p) => p.notify);
+  item('Notify me on updates', { role: 'menuitemcheckbox', checked: notifyOn, onClick: () => setPrefs(ids, { notify: !notifyOn }, notifyOn ? 'Notifications off.' : 'You\u2019ll get an ntfy message when updates appear. Set your ntfy server under Update notifications.') });
+  add('div', { className: 'ctx-label', textContent: 'Auto-download as EPUB' });
+  for (const [cat, name] of [['regular', 'Regular library'], ['adult', 'Adult library']]) {
+    const on = all((p) => p.download === cat);
+    item(name, { role: 'menuitemradio', checked: on, onClick: () => setPrefs(ids, { download: on ? null : cat }, on ? 'Auto-download off.' : `Saving to the ${name.toLowerCase()} whenever ${many ? 'these update' : 'it updates'}.`) });
+  }
+  item('Don\u2019t download', { role: 'menuitemradio', checked: all((p) => !p.download), onClick: () => setPrefs(ids, { download: null }, 'Auto-download off.') });
+  add('hr');
+  item(many ? `Remove ${ids.length} from tracked` : 'Remove from tracked', { cls: 'danger-item', onClick: () => deleteWorks(ids) });
+
+  ctx.hidden = false;
+  // Keep the menu inside the viewport.
+  const r = ctx.getBoundingClientRect();
+  ctx.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  ctx.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+  const first = ctx.querySelector('button:not([disabled])');
+  if (viaKeyboard) first?.focus();
+}
+
+$('#works').addEventListener('contextmenu', (e) => {
+  const li = e.target.closest('li[data-id]');
+  if (!li) return;
+  e.preventDefault();
+  openMenu(Number(li.dataset.id), e.clientX, e.clientY, li);
+  ctx.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
+});
+document.addEventListener('pointerdown', (e) => { if (!ctx.hidden && !ctx.contains(e.target)) closeMenu(false); });
+document.addEventListener('scroll', () => closeMenu(false), true);
+addEventListener('resize', () => closeMenu(false));
+addEventListener('blur', () => closeMenu(false));
+ctx.addEventListener('keydown', (e) => {
+  const items = [...ctx.querySelectorAll('button:not([disabled])')];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === 'Escape') { e.preventDefault(); closeMenu(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+  else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+  else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
+  else if (e.key === 'Tab') closeMenu();
+});
+
 async function deleteWorks(ids) {
   const names = ids.length === 1 ? `“${works.find((w) => w.id === ids[0])?.title ?? `Work ${ids[0]}`}”` : `${ids.length} works`;
   if (!confirm(`Forget your reading position in ${names}? This removes it from every device at their next sync.`)) return;
@@ -201,6 +317,40 @@ $('#w-all').addEventListener('change', (e) => {
   drawWorks();
 });
 $('#w-delete').addEventListener('click', () => selected.size && deleteWorks([...selected]));
+
+// ---------- ntfy settings ----------
+const ntfyForm = $('#form-ntfy');
+async function refreshNtfy() {
+  const n = await call('GET', '/v2/ntfy');
+  ntfyForm.url.value = n.url; ntfyForm.topic.value = n.topic; ntfyForm.token.value = '';
+  ntfyForm.token.placeholder = n.hasToken ? 'Saved — leave empty to keep' : '';
+}
+const ntfyBody = () => Object.fromEntries(new FormData(ntfyForm));
+ntfyForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = ntfyForm.querySelector('button[type=submit]'), o = $('#ntfy-out');
+  showErrors(ntfyForm, {}); out(o, '');
+  busy(btn, true, 'Saving…');
+  try {
+    const b = ntfyBody(); if (!b.token) delete b.token;   // empty = keep the saved token
+    await call('PUT', '/v2/ntfy', b);
+    await refreshNtfy();
+    out(o, 'Saved. Use “Send test” to check it reaches your phone.');
+  } catch (err) { showErrors(ntfyForm, err.data?.errors ?? {}); out(o, err.data?.errors ? '' : err.message, false); }
+  finally { busy(btn, false); }
+});
+$('#ntfy-test').addEventListener('click', async (e) => {
+  const btn = e.currentTarget, o = $('#ntfy-out');
+  showErrors(ntfyForm, {}); busy(btn, true, 'Sending…');
+  try { const b = ntfyBody(); if (!b.token) delete b.token; await call('POST', '/v2/ntfy/test', b); out(o, 'Test message sent — check your device.'); }
+  catch (err) { out(o, err.message, false); }
+  finally { busy(btn, false); }
+});
+$('#ntfy-clear').addEventListener('click', async () => {
+  const o = $('#ntfy-out');
+  try { await call('PUT', '/v2/ntfy', { url: '', topic: '', token: '' }); await refreshNtfy(); out(o, 'Notifications are off. Your per-work choices are kept.'); }
+  catch (err) { out(o, err.message, false); }
+});
 
 $('#form-migrate').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -274,6 +424,6 @@ async function render() {
   $('#who').hidden = !auth;
   if (!auth) return;
   $('#who-name').textContent = auth.username;
-  try { await Promise.all([refreshStats(), refreshReadingList(), refreshWorks()]); } catch { /* handled in call() */ }
+  try { await Promise.all([refreshStats(), refreshReadingList(), refreshWorks(), refreshNtfy()]); } catch { /* handled in call() */ }
 }
 render();

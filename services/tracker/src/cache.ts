@@ -30,27 +30,71 @@ export class MetaCache {
       PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS works (workid INTEGER PRIMARY KEY, status TEXT NOT NULL, json TEXT, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS series (seriesid INTEGER PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      -- Last version of a work each user was told about (so one update = one notification).
+      CREATE TABLE IF NOT EXISTS watch_notified (userid INTEGER NOT NULL, workid INTEGER NOT NULL, sig TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (userid, workid)) WITHOUT ROWID;
+      -- Last version of a work saved to each library, and where the file went.
+      CREATE TABLE IF NOT EXISTS watch_downloaded (workid INTEGER NOT NULL, category TEXT NOT NULL, sig TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (workid, category)) WITHOUT ROWID;
     `);
+    // How many times in a row AO3 didn't show us a work; used to back off from works that stay missing.
+    try { this.db.exec('ALTER TABLE works ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
   }
 
-  getWorks(ids: number[]): Map<number, { status: 'ok' | 'missing'; meta: WorkMeta | null; fetchedAt: number }> {
-    const out = new Map<number, { status: 'ok' | 'missing'; meta: WorkMeta | null; fetchedAt: number }>();
+  getKv(key: string): string | null {
+    const r = this.db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined;
+    return r?.value ?? null;
+  }
+
+  setKv(key: string, value: string) {
+    this.db.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(key, value);
+  }
+
+  getNotified(userid: number, workid: number): string | null {
+    return (this.db.prepare('SELECT sig FROM watch_notified WHERE userid = ? AND workid = ?').get(userid, workid) as { sig: string } | undefined)?.sig ?? null;
+  }
+
+  setNotified(userid: number, workid: number, sig: string) {
+    this.db.prepare('INSERT OR REPLACE INTO watch_notified (userid, workid, sig, at) VALUES (?, ?, ?, ?)').run(userid, workid, sig, Date.now());
+  }
+
+  getDownloaded(workid: number, category: string): { sig: string; path: string } | null {
+    return (this.db.prepare('SELECT sig, path FROM watch_downloaded WHERE workid = ? AND category = ?').get(workid, category) as { sig: string; path: string } | undefined) ?? null;
+  }
+
+  setDownloaded(workid: number, category: string, sig: string, path: string) {
+    this.db.prepare('INSERT OR REPLACE INTO watch_downloaded (workid, category, sig, path, at) VALUES (?, ?, ?, ?, ?)').run(workid, category, sig, path, Date.now());
+  }
+
+  /** Drop watch history for works nobody watches any more, so enabling it again starts fresh. */
+  pruneWatch(keepWorkIds: number[]) {
+    const keep = new Set(keepWorkIds);
+    for (const t of ['watch_notified', 'watch_downloaded']) {
+      const rows = this.db.prepare(`SELECT DISTINCT workid FROM ${t}`).all() as { workid: number }[];
+      for (const { workid } of rows) if (!keep.has(workid)) this.db.prepare(`DELETE FROM ${t} WHERE workid = ?`).run(workid);
+    }
+  }
+
+  getWorks(ids: number[]): Map<number, { status: 'ok' | 'missing'; meta: WorkMeta | null; fetchedAt: number; attempts: number }> {
+    const out = new Map<number, { status: 'ok' | 'missing'; meta: WorkMeta | null; fetchedAt: number; attempts: number }>();
     const stmt = this.db.prepare('SELECT * FROM works WHERE workid = ?');
     for (const id of ids) {
-      const r = stmt.get(id) as { status: 'ok' | 'missing'; json: string | null; fetched_at: number } | undefined;
-      if (r) out.set(id, { status: r.status, meta: r.json ? JSON.parse(r.json) : null, fetchedAt: r.fetched_at });
+      const r = stmt.get(id) as { status: 'ok' | 'missing'; json: string | null; fetched_at: number; attempts: number } | undefined;
+      if (r) out.set(id, { status: r.status, meta: r.json ? JSON.parse(r.json) : null, fetchedAt: r.fetched_at, attempts: r.attempts ?? 0 });
     }
     return out;
   }
 
   putWork(w: WorkMeta) {
-    this.db.prepare('INSERT OR REPLACE INTO works (workid, status, json, fetched_at) VALUES (?, ?, ?, ?)').run(w.workid, 'ok', JSON.stringify(w), w.fetchedAt);
+    this.db.prepare('INSERT OR REPLACE INTO works (workid, status, json, fetched_at, attempts) VALUES (?, ?, ?, ?, 0)').run(w.workid, 'ok', JSON.stringify(w), w.fetchedAt);
   }
 
   putMissing(id: number, at = Date.now()) {
     // Keep stale metadata for a work that vanished from search; only mark truly unknown ones missing.
-    const r = this.db.prepare("UPDATE works SET fetched_at = ? WHERE workid = ? AND status = 'ok'").run(at, id);
-    if (!Number(r.changes)) this.db.prepare('INSERT OR REPLACE INTO works (workid, status, json, fetched_at) VALUES (?, ?, NULL, ?)').run(id, 'missing', at);
+    const r = this.db.prepare("UPDATE works SET fetched_at = ?, attempts = attempts + 1 WHERE workid = ? AND status = 'ok'").run(at, id);
+    if (!Number(r.changes)) {
+      const prev = this.db.prepare("SELECT attempts FROM works WHERE workid = ? AND status = 'missing'").get(id) as { attempts: number } | undefined;
+      this.db.prepare("INSERT OR REPLACE INTO works (workid, status, json, fetched_at, attempts) VALUES (?, 'missing', NULL, ?, ?)").run(id, at, (prev?.attempts ?? 0) + 1);
+    }
   }
 
   getSeries(id: number): { meta: SeriesMeta; fetchedAt: number } | null {

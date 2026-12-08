@@ -9,3 +9,4 @@ export * from './legacy.ts';
 export * from './syncengine.ts';
 export * from './fandom.ts';
 export * from './version.ts';
+export * from './ntfy.ts';

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.1 — 2026-12-08
+
+### Fixes
+- **The tracker image of 2.4.0 crashed on start** (`Identifier 'createRequire' has already been declared`). The bundle now starts correctly. If you pulled 2.4.0, run `docker compose pull && docker compose up -d` again.
+
 ## 2.4.0 — 2026-12-08
 
 ### New

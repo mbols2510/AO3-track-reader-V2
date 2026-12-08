@@ -27,7 +27,7 @@ await build({
       });
     },
   }],
-  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  banner: { js: "import { createRequire as __ao3CreateRequire } from 'node:module'; const require = __ao3CreateRequire(import.meta.url);" },
 });
 if (existsSync(resolve(root, 'src/web'))) await cp(resolve(root, 'src/web'), resolve(root, 'dist/web'), { recursive: true });
 console.log(`built services/${name}/dist`);

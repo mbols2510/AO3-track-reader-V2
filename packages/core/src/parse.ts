@@ -170,7 +170,7 @@ export async function lookupWorks(
   client: Ao3Client,
   ids: number[],
   opts: { priority?: Priority; pageFallback?: boolean; onResult?: (w: WorkMeta) => void } = {},
-): Promise<{ found: Map<number, WorkMeta>; missing: number[] }> {
+): Promise<{ found: Map<number, WorkMeta>; missing: number[]; gone: number[] }> {
   const priority = opts.priority ?? 'low';
   const found = new Map<number, WorkMeta>();
   const unique = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0);
@@ -185,6 +185,8 @@ export async function lookupWorks(
     }
   }
   const missing: number[] = [];
+  /** AO3 answered 404 for the work page: the work no longer exists (deleted or removed). */
+  const gone: number[] = [];
   for (const id of unique) {
     if (found.has(id)) continue;
     if (opts.pageFallback === false) { missing.push(id); continue; }
@@ -194,8 +196,8 @@ export async function lookupWorks(
       if (w) { found.set(id, w); opts.onResult?.(w); } else missing.push(id);
     } catch (e) {
       if ((e as Error).name === 'RateLimitedError') throw e;
-      missing.push(id);
+      if ((e as { status?: number }).status === 404) gone.push(id); else missing.push(id);
     }
   }
-  return { found, missing };
+  return { found, missing, gone };
 }

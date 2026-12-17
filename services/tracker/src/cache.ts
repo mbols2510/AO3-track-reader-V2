@@ -78,11 +78,11 @@ export class MetaCache {
     }
   }
 
-  getWorks(ids: number[]): Map<number, { status: 'ok' | 'missing'; meta: WorkMeta | null; fetchedAt: number; attempts: number }> {
-    const out = new Map<number, { status: 'ok' | 'missing'; meta: WorkMeta | null; fetchedAt: number; attempts: number }>();
+  getWorks(ids: number[]): Map<number, { status: 'ok' | 'missing' | 'lost'; meta: WorkMeta | null; fetchedAt: number; attempts: number }> {
+    const out = new Map<number, { status: 'ok' | 'missing' | 'lost'; meta: WorkMeta | null; fetchedAt: number; attempts: number }>();
     const stmt = this.db.prepare('SELECT * FROM works WHERE workid = ?');
     for (const id of ids) {
-      const r = stmt.get(id) as { status: 'ok' | 'missing'; json: string | null; fetched_at: number; attempts: number } | undefined;
+      const r = stmt.get(id) as { status: 'ok' | 'missing' | 'lost'; json: string | null; fetched_at: number; attempts: number } | undefined;
       if (r) out.set(id, { status: r.status, meta: r.json ? JSON.parse(r.json) : null, fetchedAt: r.fetched_at, attempts: r.attempts ?? 0 });
     }
     return out;
@@ -101,6 +101,12 @@ export class MetaCache {
     }
   }
 
+  /** AO3 said 404: the work is gone. Keeps the last known metadata (title etc.) so it can still be shown. */
+  putLost(id: number, at = Date.now()) {
+    const r = this.db.prepare("UPDATE works SET status = 'lost', fetched_at = ?, attempts = 0 WHERE workid = ?").run(at, id);
+    if (!Number(r.changes)) this.db.prepare("INSERT INTO works (workid, status, json, fetched_at, attempts) VALUES (?, 'lost', NULL, ?, 0)").run(id, at);
+  }
+
   getSeries(id: number): { meta: SeriesMeta; fetchedAt: number } | null {
     const r = this.db.prepare('SELECT * FROM series WHERE seriesid = ?').get(id) as { json: string; fetched_at: number } | undefined;
     return r ? { meta: JSON.parse(r.json), fetchedAt: r.fetched_at } : null;
@@ -112,7 +118,7 @@ export class MetaCache {
 
   stats() {
     const n = (sql: string) => (this.db.prepare(sql).get() as { n: number }).n;
-    return { works: n("SELECT COUNT(*) AS n FROM works WHERE status='ok'"), missing: n("SELECT COUNT(*) AS n FROM works WHERE status='missing'"), series: n('SELECT COUNT(*) AS n FROM series') };
+    return { works: n("SELECT COUNT(*) AS n FROM works WHERE status='ok'"), missing: n("SELECT COUNT(*) AS n FROM works WHERE status='missing'"), lost: n("SELECT COUNT(*) AS n FROM works WHERE status='lost'"), series: n('SELECT COUNT(*) AS n FROM series') };
   }
 
   close() { this.db.close(); }

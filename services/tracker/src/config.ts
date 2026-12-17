@@ -38,6 +38,8 @@ export function loadConfig(env = process.env) {
       seriesMs: num(env.SCHEDULE_SERIES_HOURS, 24) * 3600_000,
       /** Works AO3 does not return back off from this, doubling each miss (up to 32x). */
       missingMs: num(env.SCHEDULE_MISSING_HOURS, 6) * 3600_000,
+      /** Works AO3 answered 404 for (deleted): checked again this rarely, in case one comes back. */
+      lostMs: num(env.SCHEDULE_LOST_DAYS, 30) * 86400_000,
       /** Request budget of one slice (a search request covers 20 works; a series page or a work-page lookup counts 1). */
       sliceRequests: num(env.SCHEDULE_SLICE_REQUESTS, 15),
       /** Idle time between two slices. */

@@ -305,7 +305,7 @@ function groupItems(list: ReadingListItem[]): Group[] {
   const groupOf = (i: ReadingListItem) => {
     if (i.kind === 'other') return fandoms.get(i.title.toLowerCase()) ?? G_LISTINGS;
     if (i.fandoms[0]) return i.fandoms[0];
-    return i.missing ? G_MISSING : G_PENDING;
+    return i.lost || i.missing ? G_MISSING : G_PENDING;
   };
   const map = new Map<string, ReadingListItem[]>();
   for (const i of list) { const g = groupOf(i); if (!map.has(g)) map.set(g, []); map.get(g)!.push(i); }
@@ -359,8 +359,9 @@ function card(i: ReadingListItem) {
       `${read} of ${i.chaptersPublished} read`));
     if (!i.complete) tags.push(h('span', { class: 'tag' }, i.chaptersTotal ? `WIP · ${i.chaptersPublished}/${i.chaptersTotal}` : 'WIP'));
   }
-  if (i.missing) tags.push(h('span', { class: 'tag gone', title: 'AO3 did not return this work — it may be deleted, hidden, or restricted to logged-in users.' }, 'Unavailable'));
-  if (i.kind === 'work' && i.fetchedAt === null && !i.missing) tags.push(h('span', { class: 'tag', title: 'Press ⟳ to check now' }, 'Not checked yet'));
+  if (i.lost) tags.push(h('span', { class: 'tag gone lost', title: 'AO3 says this work no longer exists (404) — it was most likely deleted by its author. Your reading position is kept.' }, 'Lost'));
+  else if (i.missing) tags.push(h('span', { class: 'tag gone', title: 'AO3 did not return this work — it may be deleted, hidden, or restricted to logged-in users.' }, 'Unavailable'));
+  if (i.kind === 'work' && i.fetchedAt === null && !i.missing && !i.lost) tags.push(h('span', { class: 'tag', title: 'Press ⟳ to check now' }, 'Not checked yet'));
 
   const fav = h('button', { class: `fav${i.favourite ? ' on' : ''}`, title: i.favourite ? 'Unfavourite' : 'Favourite (pins to top)', textContent: i.favourite ? '★' : '☆' });
   fav.onclick = (e) => { e.stopPropagation(); void api.invoke('ui:readingList:favourite', i.key); };

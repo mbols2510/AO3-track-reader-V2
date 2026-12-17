@@ -50,7 +50,9 @@ export class Gateway {
    * Works AO3 keeps not showing us (restricted, deleted) back off exponentially, up to 32× the
    * normal interval, instead of costing a search slot and a page fetch every refresh.
    */
-  isFresh(fetchedAt: number, maxAgeMs = this.config.cacheTtlMs, misses = 0) {
+  isFresh(fetchedAt: number, maxAgeMs = this.config.cacheTtlMs, misses = 0, lost = false) {
+    // A work AO3 said 404 for is not asked about again until the (long) lost interval is over.
+    if (lost) return Date.now() - fetchedAt < this.config.schedule.lostMs;
     return Date.now() - fetchedAt < maxAgeMs * 2 ** Math.min(misses, 5);
   }
 
@@ -60,7 +62,7 @@ export class Gateway {
     const cached = this.cache.getWorks(unique);
     const stale = unique.filter((id) => {
       const c = cached.get(id);
-      return !c || !this.isFresh(c.fetchedAt, maxAgeMs, c.attempts);
+      return !c || !this.isFresh(c.fetchedAt, maxAgeMs, c.attempts, c.status === 'lost');
     });
     if (stale.length) await this.request(stale, priority);
   }
@@ -111,11 +113,12 @@ export class Gateway {
         const ids = batch.map(([id]) => id);
         for (const id of ids) this.pending.delete(id);
         try {
-          const { found, missing } = await lookupWorks(this.client, ids, {
+          const { found, missing, gone } = await lookupWorks(this.client, ids, {
             priority,
             onResult: (w) => this.cache.putWork(w),
           });
           for (const id of missing) this.cache.putMissing(id);
+          for (const id of gone) this.cache.putLost(id);
           void found;
           this.lastError = null;
         } catch (e) {
@@ -138,22 +141,24 @@ export class Gateway {
     const cached = this.cache.getWorks(unique);
     const stale = unique.filter((id) => {
       const c = cached.get(id);
-      return !c || !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts);
+      return !c || !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts, c.status === 'lost');
     });
     if (stale.length && !opts.cacheOnly) {
       const done = this.request(stale, opts.priority ?? 'low');
       if (opts.waitMs) await Promise.race([done, new Promise((r) => setTimeout(r, opts.waitMs))]);
     }
     const now = this.cache.getWorks(unique);
-    const works: WorkMeta[] = [], missing: number[] = [], pending: number[] = [];
+    const works: WorkMeta[] = [], missing: number[] = [], lost: number[] = [], pending: number[] = [];
     for (const id of unique) {
       const c = now.get(id);
+      if (c?.status === 'lost') lost.push(id);
       if (c?.meta) works.push(c.meta);
+      else if (c?.status === 'lost') { /* reported in `lost` */ }
       else if (c?.status === 'missing') missing.push(id);
       else pending.push(id);
-      if (!opts.cacheOnly && c && !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts) && !pending.includes(id)) pending.push(id);
+      if (!opts.cacheOnly && c && !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts, c.status === 'lost') && !pending.includes(id)) pending.push(id);
     }
-    return { works, missing, pending, limiter: this.limiter.status() };
+    return { works, missing, lost, pending, limiter: this.limiter.status() };
   }
 
   async series(id: number, priority: Priority = 'low', maxAgeMs = this.config.cacheTtlMs, cacheOnly = false): Promise<SeriesMeta | null> {

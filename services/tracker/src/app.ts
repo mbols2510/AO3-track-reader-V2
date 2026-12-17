@@ -162,6 +162,7 @@ export async function mountTracker(app: FastifyInstance, config: Config, fetchIm
       const got = await gw.works([workid], { priority: 'high', waitMs: 30_000 });
       const meta = got.works[0];
       if (!meta) {
+        if (got.lost.includes(workid)) return reply.code(404).send({ error: 'This work is lost: AO3 reports it no longer exists (deleted or removed).' });
         if (got.missing.includes(workid)) return reply.code(404).send({ error: 'AO3 does not show this work (restricted, deleted or hidden). Add an AO3 login cookie to reach restricted works.' });
         const until = gw.pausedUntil();
         if (until) return limited(until);

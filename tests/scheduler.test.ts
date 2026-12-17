@@ -42,6 +42,8 @@ test('tier math: ongoing/active 3h, 30-180d 12h, dormant 48h, complete or abando
   assert.equal(due(meta(1, { updated: day(2) }), NOW, 2), 3 * H * 4);
   assert.equal(due(meta(1, { updated: day(2) }), NOW, 9), 3 * H * 32);
   assert.equal(workDueAt({ status: 'missing', meta: null, fetchedAt: NOW, attempts: 3 }, NOW, s).dueAt - NOW, 6 * H * 8);
+  // Lost works (AO3 said 404) are looked at again only after a month.
+  assert.deepEqual(workDueAt({ status: 'lost', meta: meta(1), fetchedAt: NOW, attempts: 0 }, NOW, s), { dueAt: NOW + 30 * D, tier: 'lost' });
   // Never fetched = due immediately.
   assert.deepEqual(workDueAt(undefined, NOW, s), { dueAt: 0, tier: 'unknown' });
 });
@@ -81,7 +83,7 @@ test('scheduler: only due works are selected, oldest-due first; new works come f
   cache.putMissing(7, now - 1 * H);                                         // missing, backs off 6h
   const plan = sched.plan({ works: [1, 2, 3, 4, 5, 6, 7, 8], series: [] }, now);
   assert.deepEqual(plan.items.map((i) => i.id), [8, 6, 3, 1], 'never-fetched 8 first, then by how long overdue they are');
-  assert.deepEqual(plan.tiers, { active: 2, mid: 2, dormant: 0, done: 2, missing: 1, unknown: 1, series: 0 });
+  assert.deepEqual(plan.tiers, { active: 2, mid: 2, dormant: 0, done: 2, missing: 1, lost: 0, unknown: 1, series: 0 });
   assert.ok(plan.nextDueAt! > now, 'next due time reported');
 });
 
@@ -218,4 +220,27 @@ test('AO3 cookie from AO3_COOKIE is used until a saved one replaces it, and is r
   await app.inject({ url: '/api/works?ids=2&wait=5' });
   assert.equal(seen.at(-1), 'y=saved');
   await app.close();
+});
+
+test('gateway marks a work AO3 answers 404 for as lost, keeps its title, and does not ask again for a month', async () => {
+  const cache = new MetaCache(':memory:');
+  cache.putWork(meta(2, { fetchedAt: NOW - 10 * D }));
+  const urls: string[] = [];
+  const gw = new Gateway(cache, cfgFor(), async (url) => {
+    urls.push(url);
+    const u = new URL(url);
+    if (u.pathname === '/works/search') return new Response(searchPage([]));
+    return new Response('not found', { status: 404 });
+  });
+  await gw.refresh([2], 0, 'high');
+  const got = await gw.works([2], { cacheOnly: true });
+  assert.deepEqual(got.lost, [2]);
+  assert.equal(got.works[0]?.title, 'W2', 'last known metadata is kept');
+  assert.equal(cache.stats().lost, 1);
+  const before = urls.length;
+  await gw.refresh([2], 0, 'high');
+  assert.equal(urls.length, before, 'a lost work is not requested again within the lost interval');
+  // If it comes back, the search finds it and the lost flag clears.
+  cache.putWork(meta(2));
+  assert.equal(cache.getWorks([2]).get(2)?.status, 'ok');
 });

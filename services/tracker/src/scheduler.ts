@@ -46,11 +46,12 @@ export function intervalOf(tier: Tier, s: ScheduleConfig): number {
   return tier === 'active' ? s.activeMs : tier === 'mid' ? s.midMs : tier === 'dormant' ? s.dormantMs : s.doneMs;
 }
 
-export interface WorkRow { status: 'ok' | 'missing'; meta: WorkMeta | null; fetchedAt: number; attempts: number }
+export interface WorkRow { status: 'ok' | 'missing' | 'lost'; meta: WorkMeta | null; fetchedAt: number; attempts: number }
 
 /** When a work is next due (epoch ms). 0 = never fetched, due right now. */
-export function workDueAt(row: WorkRow | undefined, now: number, s: ScheduleConfig): { dueAt: number; tier: Tier | 'missing' | 'unknown' } {
+export function workDueAt(row: WorkRow | undefined, now: number, s: ScheduleConfig): { dueAt: number; tier: Tier | 'missing' | 'lost' | 'unknown' } {
   if (!row) return { dueAt: 0, tier: 'unknown' };
+  if (row.status === 'lost') return { dueAt: row.fetchedAt + s.lostMs, tier: 'lost' };
   const backoff = 2 ** Math.min(row.attempts, 5);
   if (!row.meta) return { dueAt: row.fetchedAt + s.missingMs * backoff, tier: 'missing' };
   const tier = tierOf(row.meta, now, s);
@@ -68,6 +69,7 @@ export function describeSchedule(config: Pick<Config, 'schedule' | 'limiter'>) {
       { id: 'done', label: `Complete, or not updated for ${s.abandonedDays}+ days`, everyHours: h(s.doneMs) },
     ],
     seriesEveryHours: h(s.seriesMs),
+    lostEveryDays: Math.round(s.lostMs / 86400_000),
     missingBackoff: { baseHours: h(s.missingMs), maxMultiplier: 32 },
     newWorks: 'checked immediately',
     sliceRequests: s.sliceRequests,
@@ -122,7 +124,7 @@ export class Scheduler {
   lastPass: PassRecord | null = null;
   /** Called after a slice that fetched something, so notifications / downloads follow new data quickly. */
   onFetched: (() => void) | null = null;
-  private snapshot = { at: 0, dueNow: 0, nextDueAt: null as number | null, works: 0, series: 0, tiers: { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, unknown: 0, series: 0 } };
+  private snapshot = { at: 0, dueNow: 0, nextDueAt: null as number | null, works: 0, series: 0, tiers: { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, lost: 0, unknown: 0, series: 0 } };
   private timer: NodeJS.Timeout | null = null;
   private current: Promise<SliceResult> | null = null;
   private skipUntil = new Map<string, number>();
@@ -192,7 +194,7 @@ export class Scheduler {
     const s = this.config.schedule;
     const rows = this.cache.getWorks(targets.works);
     const items: Item[] = [];
-    const tiers = { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, unknown: 0, series: targets.series.length };
+    const tiers = { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, lost: 0, unknown: 0, series: targets.series.length };
     let nextDueAt: number | null = null;
     const consider = (item: Item, fetchedAt: number | null) => {
       let dueAt = item.dueAt;

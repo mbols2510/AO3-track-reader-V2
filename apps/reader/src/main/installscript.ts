@@ -54,7 +54,11 @@ export function installScript(o: InstallScriptOptions): string {
     `try { Start-Transcript -LiteralPath ${q(o.logPath)} -Force | Out-Null } catch {}`,
     `$result = 'failed unknown'`,
     'try {',
+    `  $Host.UI.RawUI.WindowTitle = 'Archive Track Reader - installing update'`,
     `  Write-Host "Updater started $(Get-Date -Format o)"`,
+    // This window stays visible on purpose: a UAC prompt raised from a hidden background process is not given
+    // the foreground and can sit unseen as a flashing taskbar button. A visible window also shows what is happening.
+    `  Write-Host 'Archive Track Reader is updating. Click Yes on the Windows permission prompt when it appears.'`,
     // 1. Let the reader exit by itself, briefly...
     `  Wait-Process -Id ${Math.trunc(o.pid)} -Timeout 20 -ErrorAction SilentlyContinue`,
     `  Get-Process -Name ${q(base)} -ErrorAction SilentlyContinue | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue`,
@@ -92,7 +96,7 @@ export function installScript(o: InstallScriptOptions): string {
 
 /** Arguments for powershell.exe; -EncodedCommand avoids every quoting problem with paths. */
 export function installScriptArgs(o: InstallScriptOptions): string[] {
-  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-EncodedCommand', Buffer.from(installScript(o), 'utf16le').toString('base64')];
 }
 

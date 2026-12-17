@@ -266,7 +266,7 @@ function libraryPage() {
   const search = h('input', { type: 'search', placeholder: 'Search titles, authors, fandoms', 'aria-label': 'Search works', oninput: (e) => { view.q = e.target.value.trim().toLowerCase(); view.shown = 150; draw(); } });
   const sort = h('select', { 'aria-label': 'Sort by', onchange: (e) => { view.sort = e.target.value; draw(); } },
     h('option', { value: 'recent' }, 'Recently read'), h('option', { value: 'oldest' }, 'Least recently read'), h('option', { value: 'title' }, 'Title A to Z'));
-  const FILTERS = [['all', 'All works'], ['reading', 'Reading'], ['listed', 'Reading list'], ['notify', 'Notifying'], ['download', 'Auto-download'], ['other', 'Other saved pages']];
+  const FILTERS = [['all', 'All works'], ['reading', 'Reading'], ['listed', 'Reading list'], ['notify', 'Notifying'], ['download', 'Auto-download'], ['lost', 'Lost on AO3'], ['other', 'Other saved pages']];
   const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' }, FILTERS.map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(k === view.filter), 'data-k': k, onclick: () => { view.filter = k; view.shown = 150; $$('button', seg).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === k))); draw(); } }, l)));
 
   el.append(
@@ -280,6 +280,7 @@ function libraryPage() {
     const f = view.filter;
     if (f === 'reading') l = l.filter((w) => w.pos);
     else if (f === 'listed') l = l.filter((w) => w.listed);
+    else if (f === 'lost') l = l.filter((w) => w.lost);
     else if (f === 'notify') l = l.filter((w) => pref(w.id).notify);
     else if (f === 'download') l = l.filter((w) => pref(w.id).download);
     if (view.q) l = l.filter((w) => `${w.title ?? ''} ${w.meta} ${w.id}`.toLowerCase().includes(view.q));
@@ -327,7 +328,7 @@ function libraryPage() {
     const cb = h('input', { type: 'checkbox', checked: sel.has(w.id), 'aria-label': `Select ${w.title ?? `work ${w.id}`}`, onchange: () => { cb.checked ? sel.add(w.id) : sel.delete(w.id); draw(); } });
     return h('li', { class: sel.has(w.id) ? 'selected' : null }, cb,
       h('div', h('a.t', { href: `https://archiveofourown.org/works/${w.id}`, target: '_blank', rel: 'noopener' }, w.title ?? `Work ${w.id}`), h('div.m', [where, w.meta].filter(Boolean).join(' · '))),
-      h('div.chips', p.notify ? h('span.chip.on', { title: 'You get an ntfy message when this work updates' }, 'Notify') : null,
+      h('div.chips', w.lost ? h('span.chip.lost', { title: 'AO3 says this work no longer exists (404), most likely deleted by its author. Your reading position is kept.' }, 'Lost') : null, p.notify ? h('span.chip.on', { title: 'You get an ntfy message when this work updates' }, 'Notify') : null,
         p.download ? h('span.chip.on', { title: `Saved to the ${LIB[p.download].toLowerCase()} library when it updates` }, `EPUB · ${LIB[p.download]}`) : null),
       h('span.when', { title: w.pos ? 'Last read' : 'Added to reading list' }, date(Math.max(w.pos?.timestamp ?? 0, w.listed ?? 0))));
   }
@@ -391,15 +392,16 @@ function libraryPage() {
       draw();
       call('GET', '/v2/work-prefs').then((p) => { prefs = p ?? {}; draw(); drawNotice(); }).catch(() => {});
       call('GET', '/v2/watch-info').then((i) => { watchInfo = i ?? { tracker: false }; drawNotice(); }).catch(() => {});
-      const missing = [...works.values()].filter((w) => w.title === null).map((w) => w.id);
+      const missing = [...works.values()].map((w) => w.id);   // titles and the Lost flag, from the tracker's cache (never contacts AO3)
       for (let i = 0; i < missing.length; i += 200) {
         try {
           const r = await call('GET', `/v2/works-meta?ids=${missing.slice(i, i + 200).join(',')}`, undefined, { quiet: true });
           for (const m of r.works ?? []) {
             const w = works.get(m.workid); if (!w) continue;
-            w.title = m.title; w.total = m.chaptersPublished ?? w.total;
-            w.meta = [m.authors?.join(', '), m.fandoms?.[0]].filter(Boolean).join(' · ');
+            w.title = w.title ?? m.title; w.total = m.chaptersPublished ?? w.total;
+            w.meta = w.meta || [m.authors?.join(', '), m.fandoms?.[0]].filter(Boolean).join(' · ');
           }
+          for (const id of r.lost ?? []) { const w = works.get(id); if (w) w.lost = true; }
           draw();
         } catch { break; }   // the tracker is optional; titles just stay as "Work 123"
       }

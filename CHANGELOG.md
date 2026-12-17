@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.2 — 2026-12-17
+
+### New
+- **Lost works.** When AO3 answers *404* for a work (usually deleted by its author), it is tagged **Lost** in the reader and the dashboard (there is also a *Lost on AO3* filter). Its title and your reading position are kept, nothing is lost on your side, and AO3 is only asked about it again after 30 days (`SCHEDULE_LOST_DAYS`) in case it comes back; if it does, the tag disappears. Works that are merely restricted or hidden stay *Unavailable*, not *Lost*.
+
+### Fixes
+- **Reader update: the helper window is now visible.** The hidden helper could raise the Windows permission prompt without the foreground, so it never appeared. The small PowerShell window now shows what it is doing, and the prompt can take the foreground. (Applies once 2.6.2 is installed; earlier versions use their old helper.)
+
 ## 2.6.1 — 2026-12-17
 
 ### Fixes

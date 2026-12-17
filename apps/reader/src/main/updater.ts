@@ -75,13 +75,13 @@ export async function checkForUpdate(win: BaseWindow, prefs: () => Prefs, save: 
     if (info.url && open === 0) void shell.openExternal(info.url);
     return { state: 'error', error: (e as Error).message };
   }
-  // A helper ends every reader process (a running exe can't be replaced, #10), runs the MSI
+  // A (visible, so the UAC prompt gets the foreground) helper ends every reader process (a running exe can't be replaced, #10), runs the MSI
   // elevated with a progress bar only, then starts the reader again. The MSI's fixed upgrade
   // code replaces the current version in place.
   const paths = updatePaths(app.getPath('temp'), '\\');
   try { unlinkSync(paths.resultPath); } catch { /* none */ }
   const args = installScriptArgs({ msiPath: file, pid: process.pid, exePath: process.execPath, ...paths });
-  const child = spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true });
+  const child = spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: false });
   const started = await new Promise<Error | null>((res) => { child.once('spawn', () => res(null)); child.once('error', (e) => res(e)); });
   if (started) {
     await dialog.showMessageBox(win as Electron.BaseWindow, { type: 'error', title: 'Update failed', message: "Couldn't start the installer helper", detail: `${started.message}\n\nNothing was installed and the reader is unchanged.`, buttons: ['Close'], noLink: true });

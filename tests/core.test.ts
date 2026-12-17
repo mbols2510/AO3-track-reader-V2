@@ -315,3 +315,20 @@ test('Ao3Client: background requests are not retried after a 429 (the scheduler 
   assert.equal(calls, 1);
   assert.equal(await client.getHtml('/works/1', 'high'), 'ok');
 });
+
+test('lookupWorks reports a work whose page is 404 as gone, not merely missing', async () => {
+  const limiter = new Ao3RateLimiter({ sleep: async () => {}, minIntervalMs: 0, refillMs: 1 });
+  const client = new Ao3Client({
+    limiter,
+    fetch: async (url) => {
+      const u = new URL(url);
+      if (u.pathname === '/works/search') return new Response(searchPage([blurb(1)]));
+      if (u.pathname === '/works/2') return new Response('gone', { status: 404 });
+      return new Response('busy', { status: 403 });   // restricted: shown as missing, not gone
+    },
+  });
+  const { found, missing, gone } = await lookupWorks(client, [1, 2, 3]);
+  assert.deepEqual([...found.keys()], [1]);
+  assert.deepEqual(gone, [2]);
+  assert.deepEqual(missing, [3]);
+});

@@ -31,6 +31,8 @@ export interface ReadingListItem {
   updated: string | null;
   fetchedAt: number | null;
   missing: boolean;
+  /** AO3 reports this work no longer exists (404). */
+  lost: boolean;
   favourite: boolean;
   continueUrl: string;
   seriesWorks?: number;
@@ -99,7 +101,7 @@ export class ReadingListService extends EventEmitter {
       const base = {
         key, url: link(key), addedAt, favourite: favs.has(key), summary: '', rating: null, words: null,
         authors: [] as string[], fandoms: [] as string[], chaptersPublished: null, chaptersTotal: null,
-        chaptersRead: 0, unread: null, complete: false, updated: null, fetchedAt: null, missing: false, continueUrl: link(key), detail: '', seriesIds: [] as number[], derived: false,
+        chaptersRead: 0, unread: null, complete: false, updated: null, fetchedAt: null, missing: false, lost: false, continueUrl: link(key), detail: '', seriesIds: [] as number[], derived: false,
       };
       if (workid) {
         const m: WorkMeta | undefined = this.meta.data.works[workid];
@@ -111,7 +113,7 @@ export class ReadingListService extends EventEmitter {
           title: m?.title ?? `Work ${workid}`, authors: m?.authors ?? [], fandoms: m?.fandoms ?? [], summary: m?.summary ?? '',
           rating: m?.rating ?? null, words: m?.words ?? null, chaptersPublished: pub, chaptersTotal: m?.chaptersTotal ?? null,
           chaptersRead: read, unread: pub === null ? null : Math.max(0, pub - read), complete: !!m?.complete, updated: m?.updated ?? null,
-          fetchedAt: m?.fetchedAt ?? null, missing: !m && !!this.meta.data.missing[workid],
+          fetchedAt: m?.fetchedAt ?? null, missing: !m && !!this.meta.data.missing[workid] && !this.meta.data.lost?.[workid], lost: !!this.meta.data.lost?.[workid],
           continueUrl: saved ? `${ORIGIN}/works/${workid}${saved.chapterid ? `/chapters/${saved.chapterid}` : ''}#ao3tjump` : base.url,
         };
       }
@@ -156,7 +158,7 @@ export class ReadingListService extends EventEmitter {
   // ---- free metadata from pages the user is browsing ----
   ingestWorks(works: WorkMeta[]) {
     if (!works.length) return;
-    for (const w of works) { this.meta.data.works[w.workid] = w; delete this.meta.data.missing[w.workid]; }
+    for (const w of works) { this.meta.data.works[w.workid] = w; delete this.meta.data.missing[w.workid]; if (this.meta.data.lost) delete this.meta.data.lost[w.workid]; }
     this.meta.save(2000);
     this.emit('changed');
   }
@@ -192,7 +194,10 @@ export class ReadingListService extends EventEmitter {
     const now = Date.now();
     // Reading the tracker's cache is free, so then ask for everything: it may have newer data.
     const stale = (at: number | null | undefined) => cacheOnly || !at || now - at > ttl;
-    const workIds = items.filter((i) => i.kind === 'work' && stale(i.fetchedAt ?? this.meta.data.missing[i.id!])).map((i) => i.id!);
+    // A lost work (AO3 said 404) is only asked about again after a month, or when the user presses refresh on it.
+    const LOST_RECHECK_MS = 30 * 86400_000;
+    const lostRecently = (id: number) => { const at = this.meta.data.lost?.[id]; return !!at && now - at < LOST_RECHECK_MS && !onlyKeys; };
+    const workIds = items.filter((i) => i.kind === 'work' && !lostRecently(i.id!) && stale(i.fetchedAt ?? this.meta.data.missing[i.id!])).map((i) => i.id!);
     const seriesIds = items.filter((i) => i.kind === 'series' && stale(i.fetchedAt)).map((i) => i.id!);
     this.pending = cacheOnly ? 0 : workIds.length + seriesIds.length;
     this.emit('status', this.status());
@@ -243,11 +248,12 @@ export class ReadingListService extends EventEmitter {
       });
       if (r.status === 401) throw new Error('The tracker needs an API key — add it in Settings.');
       if (!r.ok) throw new Error(`Tracker returned HTTP ${r.status}`);
-      const body = (await r.json()) as { works: WorkMeta[]; missing: number[]; limiter: LimiterStatus };
+      const body = (await r.json()) as { works: WorkMeta[]; missing: number[]; lost?: number[]; limiter: LimiterStatus };
       this.trackerLimiter = body.limiter;
       // Only take entries the tracker has fresher than ours (the reader may have seen the page itself).
       this.ingestWorks(body.works.filter((w) => (w.fetchedAt ?? 0) >= (this.meta.data.works[w.workid]?.fetchedAt ?? 0)));
       for (const id of body.missing) if (!this.meta.data.works[id]) this.meta.data.missing[id] = Date.now();
+      this.markLost(body.lost ?? []);
     }
   }
 
@@ -260,11 +266,18 @@ export class ReadingListService extends EventEmitter {
       this.ingestWorks(works);
       this.pending--;
     }
-    const { missing } = await lookupWorks(this.client, workIds, {
+    const { missing, gone } = await lookupWorks(this.client, workIds, {
       priority,
-      onResult: (w) => { this.meta.data.works[w.workid] = w; delete this.meta.data.missing[w.workid]; this.pending--; this.emit('changed'); },
+      onResult: (w) => { this.meta.data.works[w.workid] = w; delete this.meta.data.missing[w.workid]; if (this.meta.data.lost) delete this.meta.data.lost[w.workid]; this.pending--; this.emit('changed'); },
     });
     for (const id of missing) this.meta.data.missing[id] = Date.now();
+    this.markLost(gone);
+  }
+
+  private markLost(ids: number[]) {
+    if (!ids.length) return;
+    const lost = (this.meta.data.lost ??= {});
+    for (const id of ids) lost[id] = Date.now();
   }
 
   private async viaTracker(workIds: number[], seriesIds: number[], manual: boolean) {
@@ -285,10 +298,11 @@ export class ReadingListService extends EventEmitter {
       });
       if (r.status === 401) throw new Error('The tracker needs an API key — add it in Settings.');
       if (!r.ok) throw new Error(`Tracker returned HTTP ${r.status}`);
-      const body = (await r.json()) as { works: WorkMeta[]; missing: number[]; pending: number[]; limiter: LimiterStatus };
+      const body = (await r.json()) as { works: WorkMeta[]; missing: number[]; lost?: number[]; pending: number[]; limiter: LimiterStatus };
       this.trackerLimiter = body.limiter;
       this.ingestWorks(body.works);
       invisible.push(...body.missing);
+      this.markLost(body.lost ?? []);
       remaining = body.pending;
       this.pending = remaining.length;
       this.emit('status', this.status());

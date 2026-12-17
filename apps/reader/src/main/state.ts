@@ -43,6 +43,8 @@ export const defaultState = (): AppState => ({
 export interface MetaCacheFile {
   works: Record<string, WorkMeta>;
   missing: Record<string, number>;
+  /** Works AO3 answered 404 for (deleted), with when we saw it. */
+  lost?: Record<string, number>;
   series: Record<string, SeriesMeta>;
 }
-export const defaultMeta = (): MetaCacheFile => ({ works: {}, missing: {}, series: {} });
+export const defaultMeta = (): MetaCacheFile => ({ works: {}, missing: {}, lost: {}, series: {} });

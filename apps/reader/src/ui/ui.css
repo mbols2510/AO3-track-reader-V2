@@ -156,6 +156,7 @@ input[type=checkbox], input[type=range] { accent-color: var(--accent); }
 .tag.done { background: var(--ok-soft); color: var(--ok); }
 .tag.series { background: var(--violet-soft); color: var(--violet); }
 .tag.gone { background: transparent; border: 1px dashed var(--border); }
+.tag.lost { border-style: solid; color: var(--danger, #b3261e); border-color: currentColor; }
 .bar { height: 4px; border-radius: 2px; background: var(--surface-2); margin-top: 8px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
 .bar.full > i { background: var(--ok); }

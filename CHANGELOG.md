@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.1 — 2026-12-17
+
+### Fixes
+- **AO3 server errors (502/503) no longer cause a probe every minute.** Repeated 5xx now back off 1, 2, 4 … up to 20 minutes, and the error shown in the dashboard/`/api/status` includes AO3's response (status line, server, Retry-After, first words of the page) so you can see what AO3 is actually saying.
+
 ## 2.6.0 — 2026-12-17
 
 ### One container

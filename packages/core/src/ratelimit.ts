@@ -120,6 +120,7 @@ export class Ao3RateLimiter {
   private lastStart = 0;
   private pausedUntil = 0;
   private consecutive429 = 0;
+  private consecutiveTrouble = 0;
   private high: Job[] = [];
   private low: Job[] = [];
   private idle: Job[] = [];
@@ -247,11 +248,16 @@ export class Ao3RateLimiter {
 
   /** Pause for transient server trouble (5xx) without counting it as a rate limit. */
   reportServerTrouble(ms: number) {
-    this.pausedUntil = Math.max(this.pausedUntil, this.opts.now() + ms);
+    // Repeated 5xx usually means AO3 is shedding load (or blocking us): back off 1×, 2×, 4× … up to 20 minutes
+    // instead of probing once a minute, which only prolongs it.
+    this.consecutiveTrouble++;
+    const wait = Math.min(ms * 2 ** (this.consecutiveTrouble - 1), 20 * 60_000);
+    this.pausedUntil = Math.max(this.pausedUntil, this.opts.now() + wait);
     this.emit();
   }
 
   reportSuccess() {
+    this.consecutiveTrouble = 0;
     if (this.consecutive429) {
       this.consecutive429 = 0;
       this.emit();

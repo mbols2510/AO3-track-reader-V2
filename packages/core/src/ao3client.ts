@@ -20,8 +20,8 @@ export interface Ao3ClientOptions {
 }
 
 export class Ao3HttpError extends Error {
-  constructor(public readonly status: number, url: string) {
-    super(`AO3 returned HTTP ${status} for ${url}`);
+  constructor(public readonly status: number, url: string, detail = '') {
+    super(`AO3 returned HTTP ${status} for ${url.replace(/\?.*$/, '')}${detail ? ` (${detail})` : ''}`);
     this.name = 'Ao3HttpError';
   }
 }
@@ -104,7 +104,9 @@ export class Ao3Client {
     if (res.status >= 500) {
       // AO3 serves 502/503/525 under load; give it a minute.
       this.limiter.reportServerTrouble(60_000);
-      throw new Ao3HttpError(res.status, url);
+      const text = body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const h = (n: string) => res.headers.get(n);
+      throw new Ao3HttpError(res.status, url, [h('server') && `server: ${h('server')}`, h('retry-after') && `retry-after: ${h('retry-after')}`, h('cf-ray') && 'via Cloudflare', text && `"${text}"`].filter(Boolean).join(', '));
     }
     if (!res.ok) throw new Ao3HttpError(res.status, url);
     this.limiter.reportSuccess();

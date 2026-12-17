@@ -222,7 +222,7 @@ test('watcher: notifies once per update, downloads into the chosen library, base
   assert.deepEqual(sent.map((s) => s.body.topic).sort(), ['ao3', 'other']);
   const m = sent.find((s) => s.body.topic === 'ao3')!;
   assert.match(m.body.title, /^Updated: Watched 700$/);
-  assert.match(m.body.message, /Chapter 4\/10/);
+  assert.match(m.body.message, /^Good Omens · Chapter 4\/10/, 'the fandom comes first so it is clear which work world this is');
   const epub = unzipSync(readFileSync(join(root, 'regular', 'The Series', '02 - Watched Work.epub')));
   assert.match(strFromU8(epub['OEBPS/chapter_001.xhtml']!), /Hello/);
   assert.equal(readdirSync(join(root, 'regular', 'The Series')).length, 1, 'overwritten in place, no duplicates');
@@ -387,4 +387,16 @@ test('notifications on by default: the backfill for existing reading-list works 
 
   await app.close();
   await syncApp.close();
+});
+
+test('a version is the same whether AO3 showed its date as "03 Apr 2017" or "2017-04-03" (no notification flood when the fetch route changes)', async () => {
+  const { normalizeSig, workSig } = await import('../services/tracker/src/watcher.ts');
+  assert.equal(normalizeSig('12|03 Apr 2017|215437'), '12|2017-04-03|215437');
+  assert.equal(normalizeSig('6|7 Dec 2026|15729'), '6|2026-12-07|15729');
+  assert.equal(normalizeSig('14|2026-11-28|151853'), '14|2026-11-28|151853');
+  assert.equal(normalizeSig('3||100'), '3||100');
+  const m = { chaptersPublished: 12, updated: '03 Apr 2017', words: 215437 } as never;
+  const n = { chaptersPublished: 12, updated: '2017-04-03', words: 215437 } as never;
+  assert.equal(workSig(m), workSig(n));
+  assert.notEqual(workSig(m), workSig({ chaptersPublished: 13, updated: '2017-04-03', words: 215437 } as never));
 });

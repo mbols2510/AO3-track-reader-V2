@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.6 — 2026-12-17
+
+### Fixes
+- **No more notifications for works that did not change.** AO3 writes the same date two ways ("03 Apr 2017" in search results, "2017-04-03" on the work page). When 2.6.3 switched the tracker to reading work pages, every work's version looked different, so it sent an "Updated" message (and re-saved an EPUB) for works with no new chapter. Versions are now compared with the date in one format, including the versions already recorded.
+
+### New
+- **The notification names the fandom** first: "Good Omens · Chapter 4/10 · by …".
+
 ## 2.6.5 — 2026-12-17
 
 ### New

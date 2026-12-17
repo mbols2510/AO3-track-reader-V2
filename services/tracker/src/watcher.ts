@@ -11,7 +11,22 @@ export interface WatchUser { userid: number; notify: boolean; download: Category
 export interface WatchTarget { workid: number; users: WatchUser[] }
 
 /** What identifies one version of a work. The blurb's date is day-level, so chapters and words catch same-day edits. */
-export const workSig = (m: WorkMeta) => `${m.chaptersPublished ?? ''}|${m.updated ?? ''}|${m.words ?? ''}`;
+export const workSig = (m: WorkMeta) => normalizeSig(`${m.chaptersPublished ?? ''}|${m.updated ?? ''}|${m.words ?? ''}`);
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * AO3 shows the same date two ways: "03 Apr 2017" in search blurbs and "2017-04-03" on the work page. The tracker reads
+ * either, depending on how a work was fetched, so a version is compared with the date in one format (ISO). Without this
+ * a change of how works are fetched looked like an update to every work and sent a notification for each.
+ */
+export function normalizeSig(sig: string): string {
+  const parts = sig.split('|');
+  const m = /^(\d{1,2}) ([A-Za-z]{3})[a-z]* (\d{4})$/.exec((parts[1] ?? '').trim());
+  const mi = m ? MONTHS.indexOf(m[2].toLowerCase()) : -1;
+  if (m && mi >= 0) parts[1] = `${m[3]}-${String(mi + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return parts.join('|');
+}
 
 /** Never fetch more than this many never-seen works on a watch run's own account; the scheduler spreads the rest. */
 const UNSEEN_CAP = 40;
@@ -99,13 +114,13 @@ export class Watcher {
 
   private async notify(u: WatchUser, meta: WorkMeta, sig: string): Promise<number> {
     const prev = this.cache.getNotified(u.userid, meta.workid);
-    if (prev === sig) return 0;
+    if (prev !== null && normalizeSig(prev) === sig) return 0;
     if (prev === null) { this.cache.setNotified(u.userid, meta.workid, sig); return 0; } // baseline
     const chapters = meta.chaptersPublished != null ? `Chapter ${meta.chaptersPublished}${meta.chaptersTotal ? `/${meta.chaptersTotal}` : ''}` : 'New version';
     try {
       await sendNtfy(u.ntfy!, {
         title: `Updated: ${meta.title}`,
-        message: [chapters, meta.authors.join(', ') && `by ${meta.authors.join(', ')}`, meta.words != null && `${meta.words.toLocaleString('en-US')} words`, meta.complete && 'Complete'].filter(Boolean).join(' · '),
+        message: [meta.fandoms.slice(0, 2).join(' / '), chapters, meta.authors.join(', ') && `by ${meta.authors.join(', ')}`, meta.words != null && `${meta.words.toLocaleString('en-US')} words`, meta.complete && 'Complete'].filter(Boolean).join(' · '),
         click: `https://archiveofourown.org/works/${meta.workid}`,
         tags: ['books'],
       }, this.ntfyFetch);
@@ -123,7 +138,8 @@ export class Watcher {
       this.log.warn({ workid, category }, `auto-download wanted but LIBRARY_DIR_${category.toUpperCase()} is not set`);
       return 0;
     }
-    if (this.cache.getDownloaded(workid, category)?.sig === sig) return 0;
+    const had = this.cache.getDownloaded(workid, category)?.sig;
+    if (had !== undefined && normalizeSig(had) === sig) return 0;
     return (await this.downloader.download(workid, category, meta, sig)) ? 1 : 0;
   }
 }

@@ -45,6 +45,8 @@ export function loadConfig(env = process.env) {
       /** Idle time between two slices. */
       sliceGapMs: num(env.SCHEDULE_SLICE_GAP_SECONDS, 90) * 1000,
     },
+    /** How works are checked: 'page' = each work's own page (one request per work, the default), 'search' = one AO3 search per 20 works. */
+    checkVia: (env.AO3_CHECK_VIA === 'search' ? 'search' : 'page') as 'page' | 'search',
     /** Optional AO3 session cookie so restricted (logged-in only) works resolve. */
     ao3Cookie: env.AO3_COOKIE || null,
     /** Testing only: point at a fake AO3. */

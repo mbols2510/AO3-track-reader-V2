@@ -259,7 +259,8 @@ export class Scheduler {
           budget -= 1; series.push(it.id);
         } else {
           const newBatch = works.length % WORKS_PER_SEARCH === 0;
-          const cost = (newBatch ? 1 : 0) + (it.heavy ? 1 : 0);
+          // By page every work is one request; by search a batch of 20 is one request, plus one for each work that needs its page.
+          const cost = this.config.checkVia === 'page' ? 1 : (newBatch ? 1 : 0) + (it.heavy ? 1 : 0);
           if (budget < cost) { exhausted = true; break; }
           budget -= cost; works.push(it.id);
         }

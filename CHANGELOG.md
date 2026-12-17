@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.3 — 2026-12-17
+
+### Fixes
+- **The tracker now checks each work through its own page instead of AO3's search.** AO3 answered the tracker's batched searches with 429 while single work pages still loaded, so the background checks now read one page per work (about 15 per slice, then a rest). It costs more requests than one search per 20 works, but the schedule only asks for the works that are due, which is a handful per hour. Set `AO3_CHECK_VIA=search` to go back to batched searches.
+
 ## 2.6.2 — 2026-12-17
 
 ### New

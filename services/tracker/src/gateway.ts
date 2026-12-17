@@ -115,6 +115,7 @@ export class Gateway {
         try {
           const { found, missing, gone } = await lookupWorks(this.client, ids, {
             priority,
+            viaSearch: this.config.checkVia === 'search',
             onResult: (w) => this.cache.putWork(w),
           });
           for (const id of missing) this.cache.putMissing(id);

@@ -163,18 +163,18 @@ export function searchUrlForIds(ids: number[]): string {
 
 /**
  * Look up metadata for many works using as few AO3 requests as possible:
- * one batched search per 20 works, then a per-work page fetch only for works
+ * one batched search per 20 works (or, with viaSearch: false, one page per work), then a per-work page fetch only for works
  * search didn't return (restricted, hidden, or search index lag).
  */
 export async function lookupWorks(
   client: Ao3Client,
   ids: number[],
-  opts: { priority?: Priority; pageFallback?: boolean; onResult?: (w: WorkMeta) => void } = {},
+  opts: { priority?: Priority; pageFallback?: boolean; /** false: skip the batched search and read each work's own page (one request per work). */ viaSearch?: boolean; onResult?: (w: WorkMeta) => void } = {},
 ): Promise<{ found: Map<number, WorkMeta>; missing: number[]; gone: number[] }> {
   const priority = opts.priority ?? 'low';
   const found = new Map<number, WorkMeta>();
   const unique = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0);
-  for (let i = 0; i < unique.length; i += WORKS_PER_SEARCH) {
+  for (let i = 0; opts.viaSearch !== false && i < unique.length; i += WORKS_PER_SEARCH) {
     const chunk = unique.slice(i, i + WORKS_PER_SEARCH);
     const html = await client.getHtml(searchUrlForIds(chunk), priority);
     for (const w of parseWorkBlurbs(html)) {

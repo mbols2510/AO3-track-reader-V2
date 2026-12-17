@@ -19,7 +19,7 @@ function fakeAo3() {
   return { fetch, calls, setLimited: (v: boolean) => (limited = v) };
 }
 
-const cfg = () => loadConfig({ DB_PATH: ':memory:', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0' } as NodeJS.ProcessEnv);
+const cfg = () => loadConfig({ DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0' } as NodeJS.ProcessEnv);
 
 test('tracker batches concurrent requests and serves repeats from cache', async () => {
   const ao3 = fakeAo3();
@@ -40,7 +40,7 @@ test('tracker batches concurrent requests and serves repeats from cache', async 
 
 test('API key protects /api when set; internal token also accepted', async () => {
   const ao3 = fakeAo3();
-  const c = loadConfig({ DB_PATH: ':memory:', REFRESH_INTERVAL_HOURS: '0', API_KEY: 'k3y', INTERNAL_TOKEN: 'int' } as NodeJS.ProcessEnv);
+  const c = loadConfig({ DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', REFRESH_INTERVAL_HOURS: '0', API_KEY: 'k3y', INTERNAL_TOKEN: 'int' } as NodeJS.ProcessEnv);
   const app = await buildApp(c, ao3.fetch);
   assert.equal((await app.inject({ url: '/api/status' })).statusCode, 401);
   assert.equal((await app.inject({ url: '/api/status', headers: { 'x-api-key': 'nope' } })).statusCode, 401);
@@ -98,7 +98,7 @@ test('app-update: reports the newest release and streams its installer; off when
     if (u.endsWith('/repos/me/app/releases/assets/7')) return new Response('MSI!', { headers: { 'content-length': '4' } });
     return new Response('nope', { status: 404 });
   }) as typeof fetch;
-  const c = loadConfig({ DB_PATH: ':memory:', REFRESH_INTERVAL_HOURS: '0', GITHUB_TOKEN: 'ghp_x', GITHUB_REPO: 'me/app', GITHUB_API_URL: 'https://gh.test' } as NodeJS.ProcessEnv);
+  const c = loadConfig({ DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', REFRESH_INTERVAL_HOURS: '0', GITHUB_TOKEN: 'ghp_x', GITHUB_REPO: 'me/app', GITHUB_API_URL: 'https://gh.test' } as NodeJS.ProcessEnv);
   const app = await buildApp(c, fakeAo3().fetch, github);
   const r = (await app.inject({ url: '/api/app-update' })).json();
   assert.equal(r.configured, true);
@@ -112,7 +112,7 @@ test('app-update: reports the newest release and streams its installer; off when
   assert.ok(!JSON.stringify(r).includes('ghp_x'), 'token never sent to clients');
   await app.close();
 
-  const off = await buildApp(loadConfig({ DB_PATH: ':memory:', REFRESH_INTERVAL_HOURS: '0', GITHUB_REPO: '' } as NodeJS.ProcessEnv), fakeAo3().fetch);
+  const off = await buildApp(loadConfig({ DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', REFRESH_INTERVAL_HOURS: '0', GITHUB_REPO: '' } as NodeJS.ProcessEnv), fakeAo3().fetch);
   assert.deepEqual((await off.inject({ url: '/api/app-update' })).json(), { configured: false });
   await off.close();
 });

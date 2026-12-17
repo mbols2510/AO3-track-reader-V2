@@ -187,7 +187,7 @@ test('watcher: notifies once per update, downloads into the chosen library, base
   const sent: { url: string; body: { title: string; message: string; topic: string } }[] = [];
   const ntfyFetch = (async (url: string, init: RequestInit) => { sent.push({ url, body: JSON.parse(init.body as string) }); return new Response('{}'); }) as unknown as typeof fetch;
   const cfg = loadConfig({
-    DB_PATH: ':memory:', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0',
+    DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0',
     TRACKSYNC_URL: syncUrl, INTERNAL_TOKEN: 'tok', LIBRARY_DIR_REGULAR: join(root, 'regular'), LIBRARY_DIR_ADULT: join(root, 'adult'),
   } as NodeJS.ProcessEnv);
   const app = await buildApp(cfg, ao3, undefined, { ntfyFetch, imageFetch: (async () => new Response('', { status: 404 })) as unknown as typeof fetch });
@@ -247,7 +247,7 @@ test('watcher: notifies once per update, downloads into the chosen library, base
 test('tracker: downloads are skipped, not crashed, when a library folder is not configured', async () => {
   const sync = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ works: [{ workid: 800, users: [{ userid: 1, notify: false, download: 'adult', ntfy: null }] }] })); });
   await new Promise<void>((r) => sync.listen(0, '127.0.0.1', r));
-  const cfg = loadConfig({ DB_PATH: ':memory:', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0', TRACKSYNC_URL: `http://127.0.0.1:${(sync.address() as AddressInfo).port}`, INTERNAL_TOKEN: 'tok' } as NodeJS.ProcessEnv);
+  const cfg = loadConfig({ DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0', TRACKSYNC_URL: `http://127.0.0.1:${(sync.address() as AddressInfo).port}`, INTERNAL_TOKEN: 'tok' } as NodeJS.ProcessEnv);
   const app = await buildApp(cfg, async (url: string) => new Response(searchPage([blurb(800)])));
   const r = await app.watcher.runOnce();
   assert.equal(r?.error, undefined);
@@ -275,7 +275,7 @@ function fakeAo3(state: { chapters: number; limitDownloads?: boolean; hide?: num
   return { fetch, calls };
 }
 
-const fastCfg = (extra: Record<string, string>) => loadConfig({ DB_PATH: ':memory:', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0', ...extra } as NodeJS.ProcessEnv);
+const fastCfg = (extra: Record<string, string>) => loadConfig({ DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0', ...extra } as NodeJS.ProcessEnv);
 
 test('POST /api/library/save: saves at high priority, answers with the path, and the watcher does not download it again', async () => {
   const root = mkdtempSync(join(tmpdir(), 'ao3save-'));

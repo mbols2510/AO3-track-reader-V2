@@ -19,7 +19,7 @@ const meta = (id: number, o: { updated?: string | null; complete?: boolean; fetc
   series: [], kudos: null, hits: null, fetchedAt: o.fetchedAt ?? NOW,
 }) as WorkMeta;
 
-const cfgFor = (extra: Record<string, string> = {}) => loadConfig({ DB_PATH: ':memory:', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0', ...extra } as NodeJS.ProcessEnv);
+const cfgFor = (extra: Record<string, string> = {}) => loadConfig({ DB_PATH: ':memory:', AO3_CHECK_VIA: 'search', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0', ...extra } as NodeJS.ProcessEnv);
 
 test('tier math: ongoing/active 3h, 30-180d 12h, dormant 48h, complete or abandoned 7d', () => {
   const s = cfgFor().schedule;
@@ -243,4 +243,21 @@ test('gateway marks a work AO3 answers 404 for as lost, keeps its title, and doe
   // If it comes back, the search finds it and the lost flag clears.
   cache.putWork(meta(2));
   assert.equal(cache.getWorks([2]).get(2)?.status, 'ok');
+});
+
+test('default check mode reads each work\'s own page (no search), one request per work, and slices budget one per work', async () => {
+  const cache = new MetaCache(':memory:');
+  const urls: string[] = [];
+  const cfg = cfgFor({ AO3_CHECK_VIA: 'page' });
+  const gw = new Gateway(cache, cfg, async (url) => {
+    urls.push(url);
+    const id = Number(new URL(url).pathname.split('/').pop());
+    if (id === 3) return new Response('gone', { status: 404 });
+    return new Response(searchPage([]).replace('</body>', '') + '');   // an unparseable page: counts as missing, not lost
+  });
+  await gw.refresh([1, 2, 3], 0, 'high');
+  assert.equal(urls.filter((u) => u.includes('/works/search')).length, 0, 'no search requests');
+  assert.equal(urls.length, 3, 'one page request per work');
+  assert.equal(cache.getWorks([3]).get(3)?.status, 'lost');
+  assert.equal(cache.getWorks([1]).get(1)?.status, 'missing');
 });

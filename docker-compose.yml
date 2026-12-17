@@ -10,7 +10,7 @@ name: ao3track
 
 services:
   ao3track:
-    image: ${AO3TRACK_IMAGES:-ghcr.io/mbols2510}/ao3track:${AO3TRACK_VERSION:-latest}
+    image: ${AO3TRACK_IMAGES:-ghcr.io/mbols2510}/ao3track-ao3track:${AO3TRACK_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"

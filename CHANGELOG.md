@@ -3,7 +3,7 @@
 ## 2.6.0 — 2026-12-17
 
 ### One container
-- **Sync, tracker, dashboard and backups are now a single container** (`ghcr.io/mbols2510/ao3track`) on one port. The reader and extension work unchanged: use the same address for *Sync server* and *Tracker*. A second hostname for the same server (e.g. an old `tracker.` name) keeps working.
+- **Sync, tracker, dashboard and backups are now a single container** (`ghcr.io/mbols2510/ao3track-ao3track`) on one port. The reader and extension work unchanged: use the same address for *Sync server* and *Tracker*. A second hostname for the same server (e.g. an old `tracker.` name) keeps working.
 - **New dashboard**, rewritten as one friendly page: Overview (including AO3 tracker health), Reading list & works with bulk actions, Notifications, Backups, Connect apps, Import & export, Account. Same colours, works on phones.
 
 ### New

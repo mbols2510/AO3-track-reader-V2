@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   readingListKey, filterFromUrl, escapeTag, unescapeTag, ListFilterSet, isAhead, chaptersFinished,
-  Ao3RateLimiter, Ao3Client, RateLimitedError, parseRetryAfter,
+  Ao3RateLimiter, Ao3Client, RateLimitedError, parseRetryAfter, solverFetch, statusOfPage,
 } from '../packages/core/src/index.ts';
 import { parseWorkBlurbs, parseWorkPage, searchUrlForIds, lookupWorks } from '../packages/core/src/parse.ts';
 import { exportFromLegacyDb } from '../packages/core/src/legacydb.ts';
@@ -348,4 +348,36 @@ test('a 429 reports what AO3 answered (url, headers, page text, whether a cookie
   assert.equal(i.url, '/works/5?view_adult=true'); assert.equal(i.status, 429); assert.equal(i.sentCookie, true);
   assert.equal(i.server, 'cloudflare'); assert.equal(i.cfRay, 'abc-BRU'); assert.match(String(i.body), /Too many requests/);
   assert.equal(JSON.stringify(i).includes('SECRET'), false);
+});
+
+test('through a Byparr-style solver: pages parse, 404 pages become lost works, the bot page becomes a rate limit', async () => {
+  const seen: { body: Record<string, unknown> }[] = [];
+  const page = (html: string, url = 'https://archiveofourown.org/works/1') => new Response(JSON.stringify({ status: 'ok', solution: { url, status: 200, response: html, contentType: 'text/html' } }), { status: 200 });
+  const byparr = async (endpoint: string, init?: RequestInit) => {
+    assert.equal(endpoint, 'http://byparr.test:8191/v1');
+    const body = JSON.parse(String(init?.body));
+    seen.push({ body });
+    const id = Number(new URL(body.url).pathname.split('/').pop());
+    if (id === 404) return page('<html><head><title>Error 404 | Archive of Our Own</title></head><body><p>The page you were looking for doesn\'t exist.</p></body></html>');
+    if (id === 429) return page('The bot servers are currently overloaded, please try again later. You are seeing this page because our systems think you may be a robot.');
+    if (id === 500) return new Response('boom', { status: 408 });
+    return page(workPage(id));
+  };
+  const refused: unknown[] = [];
+  const client = new Ao3Client({
+    limiter: new Ao3RateLimiter({ sleep: async () => {}, minIntervalMs: 0, refillMs: 1 }),
+    fetch: solverFetch({ url: 'http://byparr.test:8191/', timeoutMs: 30_000, fetch: byparr }),
+    headers: () => ({ Cookie: 'x=SECRET' }), backgroundRetries: 0, onRateLimited: (i) => refused.push(i),
+  });
+  const { found, gone, missing } = await lookupWorks(client, [7, 404], { viaSearch: false });
+  assert.deepEqual([...found.keys()], [7]);
+  assert.deepEqual(gone, [404]);
+  assert.deepEqual(missing, []);
+  assert.equal(seen[0].body.cmd, 'request.get');
+  assert.equal(seen[0].body.maxTimeout, 30_000);
+  assert.equal(JSON.stringify(seen).includes('SECRET'), false, 'the AO3 login is never sent to the solver');
+  await assert.rejects(client.getHtml('/works/429', 'low'), /rate limit/i);
+  assert.equal((refused[0] as { status: number }).status, 429);
+  await assert.rejects(client.getHtml('/works/500', 'low'), /HTTP 504/);
+  assert.equal(statusOfPage(workPage(1) + 'Error 404'), 200, 'real work content is never mistaken for a 404 page');
 });

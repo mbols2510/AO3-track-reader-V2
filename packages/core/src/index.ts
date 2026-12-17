@@ -1,6 +1,7 @@
 export * from './types.ts';
 export * from './location.ts';
 export * from './ao3url.ts';
+export * from './solver.ts';
 export * from './filters.ts';
 export * from './ratelimit.ts';
 export * from './ao3client.ts';

@@ -33,6 +33,9 @@ services:
       WATCH_INTERVAL_MINUTES: ${WATCH_INTERVAL_MINUTES:-}
       USER_AGENT: ${USER_AGENT:-Ao3Track/2.0 (self-hosted personal reading tracker)}
       AO3_COOKIE: ${AO3_COOKIE:-}
+      # Optional: fetch AO3 through a Byparr/FlareSolverr-style service when AO3's bot filter refuses the tracker.
+      BYPARR_URL: ${BYPARR_URL:-}
+      BYPARR_TIMEOUT_SECONDS: ${BYPARR_TIMEOUT_SECONDS:-}
       API_KEY: ${TRACKER_API_KEY:-}
       # Lets desktop readers find and download new versions (read-only token; see .env.example).
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}

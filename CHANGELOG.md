@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.5 — 2026-12-17
+
+### New
+- **Optional Byparr / FlareSolverr support (`BYPARR_URL`).** AO3's bot filter ("our systems think you may be a robot") refuses the tracker's plain requests even at a trickle. With `BYPARR_URL=http://host:8191` set, the tracker fetches AO3 pages through that service, a real browser that passes the filter, and keeps its own slow pacing and pauses. `BYPARR_TIMEOUT_SECONDS` (default 60) bounds one page. Limits: Byparr cannot send your AO3 login, so works that need a login stay *Unavailable* to the tracker (the reader still reads them with your own login), and EPUB downloads (*Save to library*, auto-download) still go straight to AO3. `/api/status` shows `fetchVia`.
+
 ## 2.6.4 — 2026-12-17
 
 ### New

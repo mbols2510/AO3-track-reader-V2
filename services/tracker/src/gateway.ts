@@ -1,4 +1,4 @@
-import { Ao3Client, Ao3RateLimiter, RateLimitedError, type RateLimitInfo, type Priority, type WorkMeta, type SeriesMeta, type FetchLike } from '@ao3track/core';
+import { solverFetch, Ao3Client, Ao3RateLimiter, RateLimitedError, type RateLimitInfo, type Priority, type WorkMeta, type SeriesMeta, type FetchLike } from '@ao3track/core';
 import { lookupWorks, parseSeriesPage, WORKS_PER_SEARCH } from '@ao3track/core/parse';
 import type { MetaCache } from './cache.ts';
 import type { Config } from './config.ts';
@@ -11,6 +11,7 @@ import { Ao3Session } from './session.ts';
 export class Gateway {
   readonly limiter: Ao3RateLimiter;
   readonly client: Ao3Client;
+  private readonly directClient: Ao3Client;
   readonly session: Ao3Session;
   private pending = new Map<number, Priority>();
   private waiters = new Map<number, Array<() => void>>();
@@ -36,18 +37,22 @@ export class Gateway {
       try { cache.setKv('limiter', state); } catch { /* cache closed */ }
     });
     this.session = new Ao3Session(cache, config.ao3Cookie);
-    this.client = new Ao3Client({
+    const clientOptions = (fetchImpl2: FetchLike | undefined) => ({
       limiter: this.limiter,
-      fetch: fetchImpl,
+      fetch: fetchImpl2,
       userAgent: config.userAgent,
       headers: () => this.session.headers(),   // evaluated per request: a cookie saved through the API applies at once
       onSessionExpired: () => this.session.markExpired(),
       // Background work that hits a 429 is rescheduled later by the scheduler instead of probing again;
       // only a user waiting (high priority) retries after the pause.
       backgroundRetries: 0,
-      onRateLimited: (i) => { this.lastRateLimit = i; this.onRateLimited?.(i); },
+      onRateLimited: (i: RateLimitInfo) => { this.lastRateLimit = i; this.onRateLimited?.(i); },
       origin: config.ao3Origin,
     });
+    // Tests inject their own fake AO3; otherwise pages go through the solver when one is configured.
+    this.client = new Ao3Client(clientOptions(fetchImpl ?? (config.byparrUrl ? solverFetch({ url: config.byparrUrl, timeoutMs: config.byparrTimeoutMs }) : undefined)));
+    // Same limiter, but straight to AO3: a browser-based solver cannot return a file download.
+    this.directClient = config.byparrUrl && !fetchImpl ? new Ao3Client(clientOptions(undefined)) : this.client;
   }
 
   /**
@@ -74,7 +79,7 @@ export class Gateway {
   /** The "Download → HTML" file AO3 serves for a work, fetched through the shared limiter (lowest priority unless a person asked for it). */
   downloadHtml(workid: number, priority: Priority = 'idle'): Promise<string> {
     // A person waiting for a save gets the rate-limit error right away instead of a request that hangs through the pause.
-    return this.client.getHtml(`/downloads/${workid}/work.html`, priority, priority === 'high' ? { retries: 0 } : {});
+    return this.directClient.getHtml(`/downloads/${workid}/work.html`, priority, priority === 'high' ? { retries: 0 } : {});
   }
 
   /** Until when AO3 requests are paused (rate limit), or null. */

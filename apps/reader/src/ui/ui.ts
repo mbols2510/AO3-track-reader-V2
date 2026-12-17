@@ -207,6 +207,7 @@ function renderList() {
     if (prefs.readingListFilter === 'unread' && !(i.unread && i.unread > 0)) return false;
     if (prefs.readingListFilter === 'complete' && !i.complete) return false;
     if (prefs.readingListFilter === 'favourites' && !i.favourite) return false;
+    if (prefs.readingListFilter === 'lost' && !i.lost) return false;
     return !q || `${i.title} ${i.authors.join(' ')} ${i.fandoms.join(' ')} ${i.fandoms.map(fandomLabel).join(' ')} ${i.detail}`.toLowerCase().includes(q);
   });
   const by: Record<Prefs['readingListSort'], (a: ReadingListItem, b: ReadingListItem) => number> = {

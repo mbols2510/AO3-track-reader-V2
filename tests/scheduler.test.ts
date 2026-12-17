@@ -83,7 +83,7 @@ test('scheduler: only due works are selected, oldest-due first; new works come f
   cache.putMissing(7, now - 1 * H);                                         // missing, backs off 6h
   const plan = sched.plan({ works: [1, 2, 3, 4, 5, 6, 7, 8], series: [] }, now);
   assert.deepEqual(plan.items.map((i) => i.id), [8, 6, 3, 1], 'never-fetched 8 first, then by how long overdue they are');
-  assert.deepEqual(plan.tiers, { active: 2, mid: 2, dormant: 0, done: 2, missing: 1, lost: 0, unknown: 1, series: 0 });
+  assert.deepEqual(plan.tiers, { active: 2, mid: 2, dormant: 0, done: 2, missing: 1, lost: 0, tracked: 0, unknown: 1, series: 0 });
   assert.ok(plan.nextDueAt! > now, 'next due time reported');
 });
 
@@ -260,4 +260,26 @@ test('default check mode reads each work\'s own page (no search), one request pe
   assert.equal(urls.length, 3, 'one page request per work');
   assert.equal(cache.getWorks([3]).get(3)?.status, 'lost');
   assert.equal(cache.getWorks([1]).get(1)?.status, 'missing');
+});
+
+test('tracked-only works (a reading position, not in any list) are scanned monthly, a few at a time, and only when nothing else is due', async () => {
+  const cache = new MetaCache(':memory:');
+  const seen: string[] = [];
+  const cfg = cfgFor({ AO3_CHECK_VIA: 'page' });
+  const gw = new Gateway(cache, cfg, async (url) => { seen.push(url); return new Response('x', { status: 404 }); });
+  cache.putWork(meta(10, { updated: day(1), fetchedAt: NOW - 1000 }));             // reading list, fresh: nothing regular is due
+  cache.putWork(meta(21, { fetchedAt: NOW - 5 * D }));                              // tracked, looked at 5 days ago: not due for a month
+  cache.putWork(meta(22, { fetchedAt: NOW - 40 * D }));                             // tracked, 40 days ago: due
+  const targets: Targets = { works: [10], series: [], tracked: [10, 21, 22, 23, 24, 25, 26, 27, 28] };
+  const sched = new Scheduler(gw, cache, cfg, { info() {}, warn() {} }, { targets: async () => targets, now: () => NOW });
+  const plan = sched.plan(targets, NOW);
+  assert.equal(plan.items.length, 0, 'the reading-list work is fresh');
+  assert.deepEqual(plan.tracked.map((i) => i.id).sort((a, b) => a - b), [22, 23, 24, 25, 26, 27, 28], '10 follows the normal schedule, 21 is not due, never-seen ones are');
+  assert.equal(plan.tiers.tracked, 8);
+  const r = await sched.runSlice();
+  assert.equal(seen.length, 5, 'at most 5 requests per background slice');
+  assert.equal(r.stoppedBy, 'budget');
+  // A regular due work takes over: tracked ones wait.
+  const plan2 = sched.plan({ works: [10, 11], series: [], tracked: [30] }, NOW);
+  assert.deepEqual(plan2.items.map((i) => i.id), [11]);
 });

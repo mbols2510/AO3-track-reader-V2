@@ -49,7 +49,7 @@ export function intervalOf(tier: Tier, s: ScheduleConfig): number {
 export interface WorkRow { status: 'ok' | 'missing' | 'lost'; meta: WorkMeta | null; fetchedAt: number; attempts: number }
 
 /** When a work is next due (epoch ms). 0 = never fetched, due right now. */
-export function workDueAt(row: WorkRow | undefined, now: number, s: ScheduleConfig): { dueAt: number; tier: Tier | 'missing' | 'lost' | 'unknown' } {
+export function workDueAt(row: WorkRow | undefined, now: number, s: ScheduleConfig): { dueAt: number; tier: Tier | 'missing' | 'lost' | 'tracked' | 'unknown' } {
   if (!row) return { dueAt: 0, tier: 'unknown' };
   if (row.status === 'lost') return { dueAt: row.fetchedAt + s.lostMs, tier: 'lost' };
   const backoff = 2 ** Math.min(row.attempts, 5);
@@ -69,6 +69,7 @@ export function describeSchedule(config: Pick<Config, 'schedule' | 'limiter'>) {
       { id: 'done', label: `Complete, or not updated for ${s.abandonedDays}+ days`, everyHours: h(s.doneMs) },
     ],
     seriesEveryHours: h(s.seriesMs),
+    trackedEveryDays: Math.round(s.trackedMs / 86400_000),
     lostEveryDays: Math.round(s.lostMs / 86400_000),
     missingBackoff: { baseHours: h(s.missingMs), maxMultiplier: 32 },
     newWorks: 'checked immediately',
@@ -78,7 +79,7 @@ export function describeSchedule(config: Pick<Config, 'schedule' | 'limiter'>) {
   };
 }
 
-export interface Targets { works: number[]; series: number[] }
+export interface Targets { works: number[]; series: number[]; /** Works with a reading position (scanned rarely, lowest priority). */ tracked?: number[] }
 export type TargetSource = () => Promise<Targets>;
 
 const isId = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0;
@@ -94,19 +95,24 @@ export function tracksyncTargets(config: Pick<Config, 'tracksyncUrl' | 'internal
     };
     const [rl, wt] = await Promise.allSettled([get('/internal/reading-list-targets'), get('/internal/watch-targets')]);
     if (rl.status === 'rejected' && wt.status === 'rejected') throw rl.reason;
-    const works = new Set<number>(), series = new Set<number>();
+    const works = new Set<number>(), series = new Set<number>(), tracked = new Set<number>();
     if (rl.status === 'fulfilled') {
+      for (const w of (Array.isArray(rl.value.tracked) ? rl.value.tracked : [])) if (isId(w)) tracked.add(w);
       for (const w of (Array.isArray(rl.value.works) ? rl.value.works : [])) if (isId(w)) works.add(w);
       for (const s of (Array.isArray(rl.value.series) ? rl.value.series : [])) if (isId(s)) series.add(s);
     }
     if (wt.status === 'fulfilled') {
       for (const t of (Array.isArray(wt.value.works) ? wt.value.works : []) as { workid?: unknown }[]) if (isId(t?.workid)) works.add(t.workid);
     }
-    return { works: [...works], series: [...series] };
+    for (const w of works) tracked.delete(w);   // reading-list and watched works follow the normal schedule
+    return { works: [...works], series: [...series], tracked: [...tracked] };
   };
 }
 
 interface Item { kind: 'work' | 'series'; id: number; dueAt: number; heavy: boolean }
+
+/** Slice budget for the monthly pass over tracked-only works: small, so it stays in the background. */
+const TRACKED_SLICE_REQUESTS = 5;
 
 export interface PassRecord { startedAt: number; finishedAt: number; durationMs: number; works: number; requests: number; rateLimited: number }
 export interface PassProgress { startedAt: number; total: number; done: number; requests: number; rateLimited: number }
@@ -124,7 +130,7 @@ export class Scheduler {
   lastPass: PassRecord | null = null;
   /** Called after a slice that fetched something, so notifications / downloads follow new data quickly. */
   onFetched: (() => void) | null = null;
-  private snapshot = { at: 0, dueNow: 0, nextDueAt: null as number | null, works: 0, series: 0, tiers: { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, lost: 0, unknown: 0, series: 0 } };
+  private snapshot = { at: 0, dueNow: 0, nextDueAt: null as number | null, works: 0, series: 0, tiers: { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, lost: 0, tracked: 0, unknown: 0, series: 0 } };
   private timer: NodeJS.Timeout | null = null;
   private current: Promise<SliceResult> | null = null;
   private skipUntil = new Map<string, number>();
@@ -193,8 +199,9 @@ export class Scheduler {
   plan(targets: Targets, now = this.now()) {
     const s = this.config.schedule;
     const rows = this.cache.getWorks(targets.works);
+    const rows2 = this.cache.getWorks(targets.tracked ?? []);
     const items: Item[] = [];
-    const tiers = { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, lost: 0, unknown: 0, series: targets.series.length };
+    const tiers = { active: 0, mid: 0, dormant: 0, done: 0, missing: 0, lost: 0, tracked: 0, unknown: 0, series: targets.series.length };
     let nextDueAt: number | null = null;
     const consider = (item: Item, fetchedAt: number | null) => {
       let dueAt = item.dueAt;
@@ -216,7 +223,20 @@ export class Scheduler {
       consider({ kind: 'series', id, dueAt: c ? c.fetchedAt + s.seriesMs : 0, heavy: false }, c?.fetchedAt ?? null);
     }
     items.sort((a, b) => a.dueAt - b.dueAt);
-    return { items, tiers, nextDueAt };
+    // Tracked-only works: once a month each (a lost one at the lost interval), and only ever worked on when nothing else is due.
+    const trackedItems: Item[] = [];
+    const inList = new Set(targets.works);
+    for (const id of targets.tracked ?? []) {
+      if (inList.has(id)) continue;
+      const row = rows2.get(id);
+      tiers.tracked++;
+      const dueAt = !row ? 0 : row.fetchedAt + (row.status === 'lost' ? s.lostMs : s.trackedMs);
+      const skip = this.skipUntil.get(`work:${id}`);
+      if (dueAt <= now && !(skip && skip > now)) trackedItems.push({ kind: 'work', id, dueAt, heavy: false });
+      else if (dueAt > now && (nextDueAt === null || dueAt < nextDueAt)) nextDueAt = dueAt;
+    }
+    trackedItems.sort((a, b) => a.dueAt - b.dueAt);
+    return { items, tracked: trackedItems, tiers, nextDueAt };
   }
 
   /** One bounded slice: fetch up to `sliceRequests` requests' worth of due items. Concurrent calls share one slice. */
@@ -246,7 +266,23 @@ export class Scheduler {
       let plan = this.plan(targets);
       this.record(targets, plan);
       if (this.gw.pausedUntil()) { result.stoppedBy = 'paused'; return result; }
-      if (!plan.items.length) { this.finishPass(); return result; }
+      if (!plan.items.length) {
+        this.finishPass();
+        // Nothing else is due: a few tracked-only works (a reading position, no reading list), the oldest first.
+        if (plan.tracked.length) {
+          const batch = plan.tracked.slice(0, TRACKED_SLICE_REQUESTS).map((i) => i.id);
+          await this.gw.request(batch, 'low');
+          const now = this.cache.getWorks(batch);
+          for (const id of batch) {
+            const r = now.get(id);
+            if (r && r.fetchedAt >= startedAt) result.works++;
+            else this.skipUntil.set(`work:${id}`, this.now() + 30 * 60_000);
+          }
+          result.stoppedBy = this.gw.pausedUntil() ? 'paused' : plan.tracked.length > batch.length ? 'budget' : 'done';
+          account();
+        }
+        return result;
+      }
       if (!this.pass) this.pass = { startedAt, total: plan.items.length, done: 0, requests: 0, rateLimited: 0, base: this.counters() };
 
       // Pick what fits in this slice's request budget.

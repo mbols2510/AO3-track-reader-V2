@@ -248,6 +248,11 @@ export class SyncStore {
     return result;
   }
 
+  /** Every work anyone has a reading position in (the tracker scans these rarely and gently). */
+  allTrackedWorkIds(): number[] {
+    return (this.s.get('SELECT DISTINCT id FROM works').all() as { id: number }[]).map((r) => r.id);
+  }
+
   /** All work and series ids across every user's reading list (for the tracker's refresher). */
   allReadingListTargets(): { works: number[]; series: number[] } {
     const rows = this.s.get("SELECT DISTINCT path FROM reading_list WHERE path <> ''").all() as { path: string }[];

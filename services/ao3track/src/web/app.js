@@ -162,16 +162,19 @@ function overviewPage() {
       return;
     }
     const lim = t.limiter ?? {}, now = Date.now();
-    const queued = (lim.queuedHigh ?? 0) + (lim.queuedLow ?? 0) + (lim.queuedIdle ?? 0);
+    const onDemand = t.onDemand?.total ?? 0;   // works the reader/dashboard asked for, waiting for AO3
+    const queued = (lim.queuedHigh ?? 0) + (lim.queuedLow ?? 0) + (lim.queuedIdle ?? 0) + onDemand;
     let state;
     if (lim.pausedUntil && lim.pausedUntil > now) state = [status('warn', 'Paused by AO3'), h('span.muted', ' · resumes in ', countdown(lim.pausedUntil))];
     else if ((lim.rateFactor ?? 1) < 1) state = [status('warn', `Slowed to ${Math.round(lim.rateFactor * 100)}% speed`), h('span.muted', ' · AO3 asked us to ease off')];
+    else if (onDemand) state = [status('busy', 'Checking works for you'), h('span.muted', ` · ${plural(onDemand, 'work')} left, about ${Math.max(1, Math.ceil(onDemand * (lim.effectiveRefillMs ?? 18000) / 60000))} min at the current pace`)];
     else if (queued) state = [status('busy', 'Working'), h('span.muted', ` · ${plural(queued, 'request')} waiting`)];
     else state = [status('ok', 'Idle and ready')];
 
     const s = t.scheduler, ao3 = t.ao3, w = t.watcher, r = t.refresher;
     const limiter = h('div.panel', h('h3', 'Request limiter'), h('p', ...state),
       kv([['Queue', `${num(lim.queuedHigh ?? 0)} urgent, ${num(lim.queuedLow ?? 0)} normal, ${num(lim.queuedIdle ?? 0)} background`],
+        onDemand ? ['Asked for by your apps', `${plural(onDemand, 'work')} still to check (a full scan from the reader goes through here, one work at a time)`] : null,
         ['Requests', `${num(lim.requestsLastMinute ?? 0)} in the last minute, ${num(lim.requestsLast10Minutes ?? 0)} in 10 minutes`],
         t.lastError ? ['Last error', t.lastError] : null,
         t.cache ? ['Cached', `${plural(t.cache.works, 'work')}${t.cache.missing ? `, ${num(t.cache.missing)} not visible on AO3` : ''}, ${plural(t.cache.series, 'series', 'series')}`] : null]));
@@ -266,8 +269,14 @@ function libraryPage() {
   const search = h('input', { type: 'search', placeholder: 'Search titles, authors, fandoms', 'aria-label': 'Search works', oninput: (e) => { view.q = e.target.value.trim().toLowerCase(); view.shown = 150; draw(); } });
   const sort = h('select', { 'aria-label': 'Sort by', onchange: (e) => { view.sort = e.target.value; draw(); } },
     h('option', { value: 'recent' }, 'Recently read'), h('option', { value: 'oldest' }, 'Least recently read'), h('option', { value: 'title' }, 'Title A to Z'));
-  const FILTERS = [['all', 'All works'], ['reading', 'Reading'], ['listed', 'Reading list'], ['notify', 'Notifying'], ['download', 'Auto-download'], ['lost', 'Lost on AO3'], ['other', 'Other saved pages']];
-  const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' }, FILTERS.map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(k === view.filter), 'data-k': k, onclick: () => { view.filter = k; view.shown = 150; $$('button', seg).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === k))); draw(); } }, l)));
+  const FILTERS = [['all', 'All works'], ['reading', 'Tracked works'], ['listed', 'Reading list'], ['lost', 'Lost on AO3'], ['notify', 'Notifying'], ['download', 'Auto-download'], ['other', 'Other saved pages']];
+  const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' }, FILTERS.map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(k === view.filter), 'data-k': k, 'data-label': l, onclick: () => { view.filter = k; view.shown = 150; $$('button', seg).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === k))); draw(); } }, l)));
+  // Each filter shows how many it holds, so "Lost on AO3" is visible at a glance.
+  function drawCounts() {
+    const c = { all: works.size, reading: 0, listed: 0, lost: 0, notify: 0, download: 0, other: others.length };
+    for (const w of works.values()) { if (w.pos) c.reading++; if (w.listed) c.listed++; if (w.lost) c.lost++; if (pref(w.id).notify) c.notify++; if (pref(w.id).download) c.download++; }
+    for (const b of $$('button', seg)) { const n = c[b.dataset.k]; b.textContent = loaded ? `${b.dataset.label} · ${num(n)}` : b.dataset.label; b.classList.toggle('alert', b.dataset.k === 'lost' && n > 0); }
+  }
 
   el.append(
     pageHead('Reading list & works', 'Every work you’ve read or saved. Choose which ones notify you or get saved as EPUBs.'),
@@ -296,6 +305,7 @@ function libraryPage() {
       listEl.replaceChildren(h('li.flat', h('div', h('strong', 'Couldn’t load your works.'), h('div.m', loadError)), h('button.btn', { type: 'button', onclick: () => load(true) }, 'Try again')));
       return;
     }
+    drawCounts();
     const isOther = view.filter === 'other';
     bulkBar.hidden = isOther;
     for (const id of [...sel]) if (!works.has(id)) sel.delete(id);
@@ -390,6 +400,12 @@ function libraryPage() {
       }
       stale.library = false; loaded = true;
       draw();
+      const seriesIds = others.map((o) => o.path.match(/\/series\/(\d+)$/)?.[1]).filter(Boolean);
+      if (seriesIds.length) call('GET', `/v2/series-meta?ids=${seriesIds.join(',')}`, undefined, { quiet: true }).then((r) => {
+        const names = new Map((r.series ?? []).map((s) => [String(s.seriesid), s.title]));
+        for (const o of others) { const n = names.get(o.path.match(/\/series\/(\d+)$/)?.[1]); if (n) o.title = n; }
+        draw();
+      }).catch(() => {});   // the tracker is optional; the entry stays "Series 123"
       call('GET', '/v2/work-prefs').then((p) => { prefs = p ?? {}; draw(); drawNotice(); }).catch(() => {});
       call('GET', '/v2/watch-info').then((i) => { watchInfo = i ?? { tracker: false }; drawNotice(); }).catch(() => {});
       const missing = [...works.values()].map((w) => w.id);   // titles and the Lost flag, from the tracker's cache (never contacts AO3)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.7 — 2026-12-18
+
+### New
+- **Tracked works are scanned once a month.** Works you have a reading position in but that are in no reading list were never checked at all. They now get a check every 30 days (`SCHEDULE_TRACKED_DAYS`), oldest first, 5 at a time, and only when nothing else is due, so they never get in the way of the reading list. Lost works are looked at again after 30 days as before.
+- **Lost works have their own filter** in the dashboard (*Lost on AO3*, shown with a count and highlighted when there are any) and in the reader (*Lost*). Every dashboard filter now shows how many works it holds, and *Reading* is renamed *Tracked works*.
+- **Series in *Other saved pages* show their name** instead of "Series 123456", taken from the tracker's cache.
+
+### Fixes
+- **The dashboard now shows a scan you start from the reader.** A full scan (⟳) is worked off one work at a time, outside the tracker's own schedule, so the Overview looked idle while it ran. It now says "Checking works for you", how many are left and roughly how long that takes at the current pace.
+
 ## 2.6.6 — 2026-12-17
 
 ### Fixes

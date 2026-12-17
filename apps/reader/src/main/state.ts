@@ -11,7 +11,7 @@ export interface Prefs {
   lastUrl: string | null;
   favourites: string[];
   readingListSort: 'unread' | 'updated' | 'added' | 'title';
-  readingListFilter: 'all' | 'unread' | 'complete' | 'favourites';
+  readingListFilter: 'all' | 'unread' | 'complete' | 'favourites' | 'lost';
   readingListGroup: 'fandom' | 'none';
   collapsedGroups: string[];     // reading-list groups the user folded away
   fandomNames: Record<string, string>; // AO3 fandom tag -> name the user chose for its group

@@ -115,6 +115,7 @@ export async function mountTracker(app: FastifyInstance, config: Config, fetchIm
     lastError: gw.lastError,
     lastRateLimit: gw.lastRateLimit,
     fetchVia: config.byparrUrl ? 'byparr' : 'direct',
+    onDemand: gw.queueStatus(),
     cache: cache.stats(),
     watcher: {
       enabled: watcher.enabled && config.watchIntervalMs > 0, running: watcher.running, lastRun: watcher.lastRun, lastResult: watcher.lastResult, intervalMinutes: config.watchIntervalMs / 60_000,

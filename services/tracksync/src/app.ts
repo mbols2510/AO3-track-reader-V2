@@ -361,10 +361,22 @@ export async function mountTracksync(app: FastifyInstance, db: Db, config: Confi
     return r.json();
   });
 
+  /** Series names from the tracker's cache (cached only: never causes an AO3 request). */
+  app.get('/api/v2/series-meta', { preHandler: requireUser }, async (req, reply) => {
+    if (!config.trackerUrl) return reply.code(404).send({ error: 'No tracker configured' });
+    const ids = String((req.query as Record<string, string>).ids ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 100);
+    const headers: Record<string, string> = config.internalToken ? { 'x-internal-token': config.internalToken } : {};
+    const series = (await Promise.all(ids.map(async (id) => {
+      const r = await fetch(`${config.trackerUrl}/api/series/${id}?cacheOnly=1`, { headers }).catch(() => null);
+      return r?.ok ? ((await r.json()) as { seriesid: number; title: string }) : null;
+    }))).filter(Boolean);
+    return { series };
+  });
+
   // ---- internal (tracker service only) ---------------------------------
   app.get('/internal/reading-list-targets', async (req, reply) => {
     if (!config.internalToken || req.headers['x-internal-token'] !== config.internalToken) return reply.code(404).send();
-    return store.allReadingListTargets();
+    return { ...store.allReadingListTargets(), tracked: store.allTrackedWorkIds() };
   });
 
   app.get('/internal/watch-targets', async (req, reply) => {

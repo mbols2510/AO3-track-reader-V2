@@ -172,6 +172,7 @@ ul.list > li.selected { background: var(--accent-soft); }
 .chips { display: flex; gap: .35rem; flex-wrap: wrap; justify-content: flex-end; }
 .chip { font-size: .75rem; font-weight: 650; padding: .12rem .5rem; border-radius: 99px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
 .chip.on { background: var(--accent-soft); color: var(--accent); }
+.seg button.alert { color: var(--warn); }
 .chip.lost { background: var(--warn-soft); color: var(--warn); }
 .chip.ok { background: var(--ok-soft); color: var(--ok); } .chip.warn { background: var(--warn-soft); color: var(--warn); }
 @media (max-width: 40rem) {

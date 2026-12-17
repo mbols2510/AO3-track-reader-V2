@@ -16,6 +16,8 @@ export class Gateway {
   private pending = new Map<number, Priority>();
   private waiters = new Map<number, Array<() => void>>();
   private draining = false;
+  /** Works in the batch being fetched right now (taken out of `pending`, not finished yet). */
+  private inFlight = 0;
   private timer: NodeJS.Timeout | null = null;
   lastError: string | null = null;
   /** What AO3 answered the last time it rate limited us (shown in /api/status and logged). */
@@ -82,6 +84,9 @@ export class Gateway {
     return this.directClient.getHtml(`/downloads/${workid}/work.html`, priority, priority === 'high' ? { retries: 0 } : {});
   }
 
+  /** Works someone asked for (the reader, the dashboard) that are waiting for AO3 or being fetched now. Separate from the scheduler's own slices. */
+  queueStatus() { return { waiting: this.pending.size, fetching: this.inFlight, total: this.pending.size + this.inFlight }; }
+
   /** Until when AO3 requests are paused (rate limit), or null. */
   pausedUntil(): number | null { return this.limiter.status().pausedUntil; }
 
@@ -121,6 +126,7 @@ export class Gateway {
         const priority: Priority = batch.some(([, p]) => p === 'high') ? 'high' : 'low';
         const ids = batch.map(([id]) => id);
         for (const id of ids) this.pending.delete(id);
+        this.inFlight = ids.length;
         try {
           const { found, missing, gone } = await lookupWorks(this.client, ids, {
             priority,
@@ -135,9 +141,11 @@ export class Gateway {
           this.lastError = (e as Error).message;
           // On a rate limit the works stay as they were (still due); the caller or the scheduler asks again after the pause.
         }
+        this.inFlight = 0;
         for (const id of ids) this.settle(id);
       }
     } finally {
+      this.inFlight = 0;
       this.draining = false;
     }
   }

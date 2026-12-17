@@ -1,4 +1,4 @@
-import { SyncEngine, defaultReaderSettings, filterFromUrl, readingListKey, workKey, type ReaderSettings, type SyncState } from '@ao3track/core';
+import { SyncEngine, saveToLibrary, defaultReaderSettings, filterFromUrl, readingListKey, workKey, type ReaderSettings, type SyncState } from '@ao3track/core';
 import type { Msg } from './messages.ts';
 
 // ---- state (reloaded whenever the service worker wakes) ----
@@ -110,6 +110,20 @@ async function handle(m: Msg): Promise<unknown> {
     case 'LOGOUT':
       e.signOut();
       return true;
+    case 'TRACKER_GET': {
+      const t = await chrome.storage.local.get(['trackerUrl', 'trackerKey']);
+      return { url: String(t.trackerUrl ?? ''), key: String(t.trackerKey ?? '') };
+    }
+    case 'TRACKER_SET':
+      await chrome.storage.local.set({ trackerUrl: m.url.trim().replace(/\/+$/, ''), trackerKey: m.key.trim() });
+      return true;
+    case 'LIBRARY_ENABLED':
+      return !!(await chrome.storage.local.get('trackerUrl')).trackerUrl;
+    case 'LIBRARY_SAVE': {
+      if (!Number.isInteger(m.workid) || m.workid <= 0 || (m.category !== 'regular' && m.category !== 'adult')) return { ok: false, error: 'Invalid request' };
+      const t = await chrome.storage.local.get(['trackerUrl', 'trackerKey']);
+      return saveToLibrary(String(t.trackerUrl ?? ''), String(t.trackerKey ?? ''), m.workid, m.category);
+    }
     case 'REMOVE_FILTER':
       e.removeFilter(m.filter);
       scheduleSync(0.1);

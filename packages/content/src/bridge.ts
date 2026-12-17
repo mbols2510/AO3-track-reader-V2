@@ -14,6 +14,15 @@ export interface PageTitle {
   primarytag?: string | null;
 }
 
+export type LibraryOutcome = { ok: true; path: string } | { ok: false; error: string };
+
+/** Optional "Save to library" support; the host talks to the user's tracker (never the page). */
+export interface LibraryBridge {
+  /** True when a tracker is configured. */
+  enabled(): Promise<boolean>;
+  save(workid: number, category: 'regular' | 'adult'): Promise<LibraryOutcome>;
+}
+
 /**
  * What the page script needs from its host (browser extension or desktop
  * reader). Mirrors the original Ao3Track.Helper interface.
@@ -32,4 +41,5 @@ export interface Bridge {
   setPageTitle?(t: PageTitle): void;
   /** Host UI hooks: returns an unsubscribe function. */
   onJumpRequest?(fn: () => void): void;
+  library?: LibraryBridge;
 }

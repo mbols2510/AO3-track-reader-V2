@@ -47,6 +47,10 @@ function start() {
     },
     setPageTitle: (t) => ipcRenderer.send('page:title', t),
     onJumpRequest: (fn) => jumpers.push(fn),
+    library: {
+      enabled: () => ipcRenderer.invoke('page:libraryEnabled'),
+      save: (workid, category) => ipcRenderer.invoke('page:librarySave', workid, category),
+    },
   };
   run(bridge);
 }

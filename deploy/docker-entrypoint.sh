@@ -11,6 +11,10 @@ if [ "$(id -u)" = "0" ]; then
     echo "ao3track: setting ownership of /data to $PUID:$PGID"
     chown -R "$PUID:$PGID" /data || echo "ao3track: warning: could not chown /data (check the host folder's permissions)"
   fi
+  # Backups: only fix the folder itself (it may be a big NAS share, so no recursive chown).
+  if [ -d /backups ] && ! su-exec "$PUID:$PGID" test -w /backups; then
+    chown "$PUID:$PGID" /backups 2>/dev/null || echo "ao3track: warning: /backups is not writable by $PUID:$PGID (scheduled backups will fail until it is)"
+  fi
   exec su-exec "$PUID:$PGID" "$@"
 fi
 

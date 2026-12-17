@@ -452,6 +452,8 @@ $('#tracker-test').onclick = async () => {
     void api.invoke('ui:prefs', { trackerUrl: trackerUrl.value.trim(), trackerKey: trackerKey.value.trim() });
   } else { out.className = 'small bad'; out.textContent = `Couldn't reach the tracker: ${r.error}`; }
 };
+const shareLogin = $<HTMLInputElement>('#share-login');
+shareLogin.onchange = () => api.invoke('ui:prefs', { shareAo3Login: shareLogin.checked });
 $<HTMLSelectElement>('#refresh-hours').onchange = (e) => api.invoke('ui:prefs', { refreshHours: Number((e.target as HTMLSelectElement).value) });
 
 async function busy<T>(btn: HTMLButtonElement, label: string, fn: () => Promise<T>): Promise<T> {
@@ -523,6 +525,7 @@ api.on('state', (st: { sync: any; settings: ReaderSettings; prefs: Prefs; filter
   $('#font-val').textContent = `${prefs.fontSize}%`;
   if (document.activeElement !== trackerUrl) trackerUrl.value = prefs.trackerUrl;
   if (document.activeElement !== trackerKey) trackerKey.value = prefs.trackerKey ?? '';
+  shareLogin.checked = prefs.shareAo3Login !== false;
   $<HTMLSelectElement>('#refresh-hours').value = String(prefs.refreshHours);
   // With a tracker, the container checks AO3 on its own schedule (REFRESH_INTERVAL_HOURS).
   const viaTracker = !!prefs.trackerUrl.trim();

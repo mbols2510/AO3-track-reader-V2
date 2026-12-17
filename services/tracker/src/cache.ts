@@ -49,6 +49,10 @@ export class MetaCache {
     this.db.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(key, value);
   }
 
+  deleteKv(key: string) {
+    this.db.prepare('DELETE FROM kv WHERE key = ?').run(key);
+  }
+
   getNotified(userid: number, workid: number): string | null {
     return (this.db.prepare('SELECT sig FROM watch_notified WHERE userid = ? AND workid = ?').get(userid, workid) as { sig: string } | undefined)?.sig ?? null;
   }

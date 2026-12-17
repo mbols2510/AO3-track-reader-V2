@@ -9,8 +9,12 @@ export interface Ao3ClientOptions {
   userAgent?: string;
   /** Automatic retries after a rate-limit pause before giving up. */
   maxRateLimitRetries?: number;
-  /** Extra headers (e.g. Cookie for a logged-in session). */
-  headers?: Record<string, string>;
+  /** Extra headers (e.g. Cookie for a logged-in session). A function is evaluated on every request, so a cookie set later takes effect at once. */
+  headers?: Record<string, string> | (() => Record<string, string>);
+  /** Rate-limit retries for low/idle priority requests (default: same as maxRateLimitRetries). Background jobs prefer 0: they are rescheduled later instead of probing again. */
+  backgroundRetries?: number;
+  /** Called when a request that carried a Cookie header was bounced to AO3's login page (the session expired). */
+  onSessionExpired?: () => void;
   /** Override the AO3 origin (testing only). */
   origin?: string;
 }
@@ -38,7 +42,9 @@ export class Ao3Client {
   private readonly fetchImpl: FetchLike;
   private readonly ua: string;
   private readonly maxRetries: number;
-  private readonly headers: Record<string, string>;
+  private readonly headers: Record<string, string> | (() => Record<string, string>);
+  private readonly bgRetries: number;
+  private readonly onSessionExpired?: () => void;
   private inflight = new Map<string, Promise<string>>();
   private readonly origin: string;
 
@@ -48,40 +54,49 @@ export class Ao3Client {
     this.ua = opts.userAgent ?? 'Ao3Track/2.0 (self-hosted reading tracker; https://github.com/wench/Ao3-Tracker)';
     this.maxRetries = opts.maxRateLimitRetries ?? 2;
     this.headers = opts.headers ?? {};
+    this.bgRetries = opts.backgroundRetries ?? this.maxRetries;
+    this.onSessionExpired = opts.onSessionExpired;
     this.origin = opts.origin ?? AO3_ORIGIN;
   }
 
   /** GET a page as text. Identical concurrent requests are de-duplicated. */
-  getHtml(pathOrUrl: string, priority: Priority = 'low'): Promise<string> {
+  getHtml(pathOrUrl: string, priority: Priority = 'low', opts: { retries?: number } = {}): Promise<string> {
     const url = new URL(pathOrUrl, this.origin).href;
     const existing = this.inflight.get(url);
     if (existing) return existing;
-    const p = this.attempt(url, priority, 0).finally(() => this.inflight.delete(url));
+    const p = this.attempt(url, priority, 0, opts.retries).finally(() => this.inflight.delete(url));
     this.inflight.set(url, p);
     return p;
   }
 
-  private async attempt(url: string, priority: Priority, retry: number): Promise<string> {
+  private async attempt(url: string, priority: Priority, retry: number, retries?: number): Promise<string> {
     try {
       return await this.limiter.schedule(() => this.once(url), priority);
     } catch (e) {
-      if (e instanceof RateLimitedError && retry < this.maxRetries) {
+      const max = retries ?? (priority === 'high' ? this.maxRetries : this.bgRetries);
+      if (e instanceof RateLimitedError && retry < max) {
         // The limiter is now paused; re-queue and we'll run once it lifts.
-        return this.attempt(url, priority, retry + 1);
+        return this.attempt(url, priority, retry + 1, retries);
       }
-      if (e instanceof Ao3HttpError && e.status >= 500 && retry < this.maxRetries) {
-        return this.attempt(url, priority, retry + 1);
+      if (e instanceof Ao3HttpError && e.status >= 500 && retry < max) {
+        return this.attempt(url, priority, retry + 1, retries);
       }
       throw e;
     }
   }
 
   private async once(url: string): Promise<string> {
+    const extra = typeof this.headers === 'function' ? this.headers() : this.headers;
     const res = await this.fetchImpl(url, {
-      headers: { 'User-Agent': this.ua, Accept: 'text/html,application/xhtml+xml', ...this.headers },
+      headers: { 'User-Agent': this.ua, Accept: 'text/html,application/xhtml+xml', ...extra },
       redirect: 'follow',
     });
     const body = await res.text();
+    // A logged-in request that ends on the login page (or gets 401) means the session cookie is no good any more.
+    if (extra.Cookie && (res.status === 401 || /\/users\/login(\?|$)/.test(res.url ?? ''))) {
+      try { this.onSessionExpired?.(); } catch { /* not our problem */ }
+      throw new Ao3HttpError(401, url);
+    }
     if (looksRateLimited(res.status, body)) {
       const until = this.limiter.reportRateLimited(parseRetryAfter(res.headers.get('retry-after')));
       throw new RateLimitedError(until);

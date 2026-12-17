@@ -195,7 +195,7 @@ test('listingTitle names tag listings, filtered fandom listings, searches and us
     ['http://archiveofourown.org/collections/yuletide/works', 'Collection: yuletide'],
     ['http://archiveofourown.org/works', 'All works'],
   ];
-  const { listingTitle: webTitle } = await import('../services/tracksync/src/web/listing.js');
+  const { listingTitle: webTitle } = await import('../services/ao3track/src/web/listing.js');
   for (const [url, want] of cases) {
     assert.equal(listingTitle(url), want, url);
     assert.equal(webTitle(url), want, `dashboard copy: ${url}`);
@@ -227,4 +227,91 @@ test('version comparison for the update check (#5)', async () => {
   assert.ok(isNewerVersion('v2.10.0', '2.9.1'));
   assert.ok(!isNewerVersion('2.1.0', '2.1.0'));
   assert.ok(!isNewerVersion('2.0.9', '2.1.0'));
+});
+
+test('AIMD: a 429 halves the sustained rate, 10% comes back per clean 10 minutes, never above configured', () => {
+  let now = 0;
+  const l = new Ao3RateLimiter({ now: () => now, refillMs: 18_000 });
+  assert.equal(l.status().rateFactor, 1);
+  l.reportRateLimited(null);
+  const until = l.status().pausedUntil!;
+  assert.equal(l.status().rateFactor, 0.5);
+  assert.equal(l.status().effectiveRefillMs, 36_000, 'half the rate = twice the spacing');
+  // Clean time counts from the END of the pause, not from the 429.
+  now = until - 1;
+  assert.equal(l.status().rateFactor, 0.5);
+  now = until + 10 * 60_000;
+  assert.equal(l.status().rateFactor, 0.55);
+  now = until + 20 * 60_000;
+  assert.equal(l.status().rateFactor, 0.605);
+  // A second 429 cuts again (and restarts the clean window).
+  l.reportRateLimited(null);
+  assert.ok(l.status().rateFactor < 0.31 && l.status().rateFactor > 0.3);
+  now += 24 * 3600_000;
+  assert.equal(l.status().rateFactor, 1, 'fully recovered after a long clean stretch, never above 1');
+  assert.equal(l.status().slowUntil, null);
+  // The floor.
+  for (let i = 0; i < 10; i++) l.reportRateLimited(null);
+  assert.equal(l.status().rateFactor, 0.125);
+});
+
+test('AIMD: spacing follows the factor, and the state survives a restart', async () => {
+  let now = 0;
+  const mk = () => new Ao3RateLimiter({ now: () => now, sleep: async (ms) => { now += ms; }, random: () => 0, burst: 1, refillMs: 10_000, minIntervalMs: 0 });
+  const l = mk();
+  l.reportRateLimited(null);
+  now = l.status().pausedUntil! + 1;
+  const starts: number[] = [];
+  await Promise.all([1, 2, 3].map(() => l.schedule(async () => { starts.push(now); })));
+  assert.ok(starts[2]! - starts[1]! >= 19_000, `half rate: ~20 s between requests, got ${starts[2]! - starts[1]!}`);
+  const s = l.status();
+  const rebooted = mk();
+  rebooted.restore({ pausedUntil: s.pausedUntil, consecutiveRateLimits: 1, rateFactor: 0.5, lastRateLimitedAt: s.lastRateLimitedAt });
+  assert.equal(rebooted.status().rateFactor, 0.5);
+});
+
+test('Retry-After beyond the usual cap is honoured; our own backoff stays capped', () => {
+  const now = 0;
+  const l = new Ao3RateLimiter({ now: () => now });
+  assert.equal(l.reportRateLimited(2 * 3600_000) - now, 2 * 3600_000 + 5_000);
+  const l2 = new Ao3RateLimiter({ now: () => now });
+  for (let i = 0; i < 12; i++) l2.reportRateLimited(null);
+  assert.equal(l2.status().pausedUntil! - now, 60 * 60_000);
+});
+
+test('Ao3Client: headers are evaluated per request; a logged-in request bounced to login reports the expired session', async () => {
+  const limiter = new Ao3RateLimiter({ sleep: async () => {}, minIntervalMs: 0, refillMs: 1 });
+  let cookie = '';
+  let expired = 0;
+  const seen: (string | null)[] = [];
+  let login = false;
+  const client = new Ao3Client({
+    limiter, headers: (): Record<string, string> => (cookie ? { Cookie: cookie } : {}), onSessionExpired: () => { expired++; },
+    fetch: async (_u, init) => {
+      seen.push(new Headers(init?.headers).get('cookie'));
+      const r = new Response('<html>page</html>');
+      if (login) Object.defineProperty(r, 'url', { value: 'https://archiveofourown.org/users/login?restricted=true' });
+      return r;
+    },
+  });
+  await client.getHtml('/works/1');
+  cookie = 'a=b';
+  await client.getHtml('/works/2');
+  assert.deepEqual(seen, [null, 'a=b'], 'a cookie set later is used by the very next request');
+  login = true;
+  await assert.rejects(client.getHtml('/works/3'), /HTTP 401/);
+  assert.equal(expired, 1);
+  cookie = '';
+  await client.getHtml('/works/4'); // anonymous request that lands on login is not "an expired session"
+  assert.equal(expired, 1);
+});
+
+test('Ao3Client: background requests are not retried after a 429 (the scheduler asks again later); high priority is', async () => {
+  let now = 0;
+  const limiter = new Ao3RateLimiter({ now: () => now, sleep: async (ms) => { now += ms; } });
+  let calls = 0;
+  const client = new Ao3Client({ limiter, maxRateLimitRetries: 2, backgroundRetries: 0, fetch: async () => { calls++; return calls === 1 ? new Response(RETRY_LATER, { status: 429 }) : new Response('ok'); } });
+  await assert.rejects(client.getHtml('/works/1', 'low'), RateLimitedError);
+  assert.equal(calls, 1);
+  assert.equal(await client.getHtml('/works/1', 'high'), 'ok');
 });

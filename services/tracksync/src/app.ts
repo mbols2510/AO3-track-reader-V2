@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import type { Db } from './db.ts';
 import { Auth, MIN_PW_SIZE, PW_SIZE_MSG, verifyPassword, type UserRow } from './auth.ts';
 import { SyncStore } from './sync.ts';
-import { PrefsStore } from './prefs.ts';
+import { PrefsStore, NOTIFY_DEFAULT } from './prefs.ts';
 import type { Config } from './config.ts';
 import { exportFromSyncServer, isAccountExport, normaliseWorks, normaliseNtfy, sendNtfy, type AccountExport } from '@ao3track/core';
 
@@ -45,13 +45,25 @@ class AttemptLimiter {
 
 const isValidEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
+/** Fastify options TrackSync needs (the merged server uses them for the whole app). */
+export const fastifyOptions = (config: Config) => ({
+  logger: { level: process.env.LOG_LEVEL ?? 'info' },
+  trustProxy: config.trustProxy,
+  bodyLimit: 50 * 1024 * 1024,
+  routerOptions: { caseSensitive: false, ignoreTrailingSlash: true },
+});
+
+export type SyncExtras = { healthz?: boolean; dashboard?: boolean };
+
+/** Standalone TrackSync (tests, or running it on its own). */
 export async function buildApp(db: Db, config: Config): Promise<FastifyInstance> {
-  const app = Fastify({
-    logger: { level: process.env.LOG_LEVEL ?? 'info' },
-    trustProxy: config.trustProxy,
-    bodyLimit: 50 * 1024 * 1024,
-    routerOptions: { caseSensitive: false, ignoreTrailingSlash: true },
-  });
+  const app = Fastify(fastifyOptions(config));
+  await app.register(async (scope) => { await mountTracksync(scope, db, config); });
+  return app;
+}
+
+/** Adds every TrackSync route to `app`. Call it inside `app.register(...)` so its hooks stay scoped to these routes. */
+export async function mountTracksync(app: FastifyInstance, db: Db, config: Config, extras: SyncExtras = {}): Promise<void> {
   const auth = new Auth(db);
   const store = new SyncStore(db);
   const prefs = new PrefsStore(db);
@@ -197,6 +209,7 @@ export async function buildApp(db: Db, config: Config): Promise<FastifyInstance>
     name: 'Ao3Track TrackSync', version: pkg.version, allowRegistration: config.allowRegistration,
     tracker: !!config.trackerUrl, legacyApiUrl: config.legacyApiUrl,
     apiUrl: config.publicUrl ? `${config.publicUrl}/api` : null,
+    notifyDefault: NOTIFY_DEFAULT,
   }));
 
   app.get('/api/v2/me', { preHandler: requireUser }, async (req) => {
@@ -307,6 +320,7 @@ export async function buildApp(db: Db, config: Config): Promise<FastifyInstance>
     if (!target) { prefs.clearNtfy(req.user!.id); return { url: '', topic: '', hasToken: false }; }
     prefs.setNtfy(req.user!.id, { url: target.url, topic: target.topic, token: b.token === undefined ? undefined : (b.token ?? '') });
     const n = prefs.getNtfy(req.user!.id)!;
+    pokeTracker(); // so the first look at this user's works (a silent baseline) happens now
     return { url: n.url, topic: n.topic, hasToken: !!n.token };
   });
 
@@ -358,12 +372,11 @@ export async function buildApp(db: Db, config: Config): Promise<FastifyInstance>
     return { works: prefs.watchTargets() };
   });
 
-  app.get('/healthz', async () => ({ ok: true }));
+  if (extras.healthz !== false) app.get('/healthz', async () => ({ ok: true }));
 
   // ---- dashboard ------------------------------------------------------------
-  if (webRoot) {
+  if (webRoot && extras.dashboard !== false) {
     await app.register(fastifyStatic, { root: webRoot, prefix: '/', index: ['index.html'], cacheControl: false });
   }
-  return app;
 }
 

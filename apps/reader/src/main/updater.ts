@@ -1,9 +1,10 @@
 import { app, dialog, shell, type BaseWindow } from 'electron';
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { isNewerVersion as isNewer } from '@ao3track/core';
 import type { Prefs } from './state.ts';
-import { installScriptArgs } from './installscript.ts';
+import { installScriptArgs, parseUpdateResult, updatePaths } from './installscript.ts';
 import { downloadVerified, DamagedDownload } from './download.ts';
 
 export interface UpdateInfo { configured: boolean; error?: string | null; version?: string; name?: string; notes?: string; url?: string; files?: { name: string; size: number; sha256?: string }[] }
@@ -23,7 +24,7 @@ const summary = (md = '') => md.replace(/\r/g, '').split('\n')
  * GitHub repo) and offers to install it. Installing downloads the MSI through the tracker
  * and runs it; the MSI upgrades in place and keeps all data.
  */
-export async function checkForUpdate(win: BaseWindow, prefs: () => Prefs, save: () => void, opts: { manual: boolean; toast: (t: string) => void }): Promise<CheckResult> {
+export async function checkForUpdate(win: BaseWindow, prefs: () => Prefs, save: () => void, opts: { manual: boolean; toast: (t: string) => void; /** Ends the whole app for good (no hidden window, no lingering process). */ exit: () => void }): Promise<CheckResult> {
   const base = prefs().trackerUrl.trim().replace(/\/+$/, '');
   if (!base) return { state: 'no-tracker' };
   const key = prefs().trackerKey.trim();
@@ -49,7 +50,7 @@ export async function checkForUpdate(win: BaseWindow, prefs: () => Prefs, save: 
     type: 'info',
     title: 'Update available',
     message: `Archive Track Reader ${info.version} is available`,
-    detail: `You have ${current}.${notes ? `\n\nWhat's new:\n${notes}` : ''}\n\n${canInstall ? 'The reader closes while the update installs and opens again when it has finished. Your reading positions and settings are kept.' : 'Open the release page to download it.'}`,
+    detail: `You have ${current}.${notes ? `\n\nWhat's new:\n${notes}` : ''}\n\n${canInstall ? 'The reader closes while the update installs (Windows asks for permission once; choose Yes) and opens again when it has finished. Your reading positions and settings are kept.' : 'Open the release page to download it.'}`,
     buttons: [canInstall ? 'Install now' : 'Open release page', 'Later', 'Skip this version'],
     defaultId: 0, cancelId: 1, noLink: true,
   });
@@ -74,11 +75,40 @@ export async function checkForUpdate(win: BaseWindow, prefs: () => Prefs, save: 
     if (info.url && open === 0) void shell.openExternal(info.url);
     return { state: 'error', error: (e as Error).message };
   }
-  // A helper waits until the reader has fully exited (a running exe can't be replaced, #10),
-  // runs the MSI with a progress bar only, then starts the reader again. The MSI's fixed
-  // upgrade code replaces the current version in place.
-  const args = installScriptArgs({ msiPath: file, pid: process.pid, exePath: process.execPath, logPath: join(app.getPath('temp'), 'ArchiveTrackReader-update.log') });
-  spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  setTimeout(() => app.quit(), 500);
+  // A helper ends every reader process (a running exe can't be replaced, #10), runs the MSI
+  // elevated with a progress bar only, then starts the reader again. The MSI's fixed upgrade
+  // code replaces the current version in place.
+  const paths = updatePaths(app.getPath('temp'), '\\');
+  try { unlinkSync(paths.resultPath); } catch { /* none */ }
+  const args = installScriptArgs({ msiPath: file, pid: process.pid, exePath: process.execPath, ...paths });
+  const child = spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true });
+  const started = await new Promise<Error | null>((res) => { child.once('spawn', () => res(null)); child.once('error', (e) => res(e)); });
+  if (started) {
+    await dialog.showMessageBox(win as Electron.BaseWindow, { type: 'error', title: 'Update failed', message: "Couldn't start the installer helper", detail: `${started.message}\n\nNothing was installed and the reader is unchanged.`, buttons: ['Close'], noLink: true });
+    return { state: 'error', error: started.message };
+  }
+  child.unref();
+  opts.toast('Closing to install the update… accept the Windows permission prompt; the reader reopens when it is done.');
+  // Give the toast a moment to be read, then really exit (app.quit() can leave helper processes behind).
+  setTimeout(() => opts.exit(), 1500);
   return { state: 'installing' };
+}
+
+/**
+ * After an update attempt the helper leaves a one-line result. If it didn't end well, say so and
+ * point at the log, since the helper runs hidden and the user otherwise sees nothing.
+ */
+export function reportPreviousUpdate(win: BaseWindow): void {
+  const p = updatePaths(app.getPath('temp'), '\\');
+  if (!existsSync(p.resultPath)) return;
+  let outcome;
+  try { outcome = parseUpdateResult(readFileSync(p.resultPath, 'utf8')); } catch { return; }
+  try { unlinkSync(p.resultPath); } catch { /* ignore */ }
+  if (!outcome || outcome.kind === 'ok') return;
+  void dialog.showMessageBox(win as Electron.BaseWindow, {
+    type: 'warning', title: 'Update not installed',
+    message: outcome.kind === 'cancelled' ? 'The update was cancelled' : `The update couldn't be installed${outcome.code ? ` (code ${outcome.code})` : ''}`,
+    detail: `You're still on version ${app.getVersion()}. You can try again from Settings.\n\nDetails are in:\n${p.logPath}\n${p.msiLogPath}`,
+    buttons: ['Show log', 'Close'], defaultId: 1, cancelId: 1, noLink: true,
+  }).then((r) => { if (r.response === 0) shell.showItemInFolder(p.logPath); });
 }

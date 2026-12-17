@@ -17,6 +17,7 @@ export interface Prefs {
   fandomNames: Record<string, string>; // AO3 fandom tag -> name the user chose for its group
   bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean };
   paneOpen: boolean;
+  shareAo3Login: boolean;        // let the tracker use the AO3 login cookies (fewer rate limits)
   skipUpdateVersion: string | null; // "Skip this version" in the update prompt
 }
 
@@ -35,7 +36,7 @@ export const defaultState = (): AppState => ({
     theme: 'system', fontSize: 100, fontScope: 'page', trackerUrl: '', trackerKey: '', refreshHours: 6,
     homeUrl: 'https://archiveofourown.org/', lastUrl: null, favourites: [],
     readingListSort: 'unread', readingListFilter: 'all', readingListGroup: 'fandom', collapsedGroups: [], fandomNames: {},
-    bounds: { width: 1280, height: 860 }, paneOpen: true, skipUpdateVersion: null,
+    bounds: { width: 1280, height: 860 }, paneOpen: true, shareAo3Login: true, skipUpdateVersion: null,
   },
 });
 

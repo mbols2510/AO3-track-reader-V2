@@ -11,13 +11,37 @@ export function loadConfig(env = process.env) {
     internalToken: env.INTERNAL_TOKEN || null,
     /** Metadata younger than this is served from cache without asking AO3. */
     cacheTtlMs: num(env.CACHE_TTL_HOURS, 6) * 3600_000,
-    /** How often the reading-list refresher runs (0 disables it). */
+    /** Kept for compatibility: 0 (together with WATCH_INTERVAL_MINUTES=0) turns the scheduler off. Per-work intervals come from `schedule`. */
     refreshIntervalMs: num(env.REFRESH_INTERVAL_HOURS, 6) * 3600_000,
+    /** Sustained pace ≈ 1 request per 18 s (3.3/min); a 429 halves it, and it recovers 10% per clean 10 minutes. */
     limiter: {
       burst: num(env.RATE_BURST, 2),
-      refillMs: num(env.RATE_REFILL_SECONDS, 12) * 1000,
-      minIntervalMs: num(env.RATE_MIN_INTERVAL_SECONDS, 2) * 1000,
+      refillMs: num(env.RATE_REFILL_SECONDS, 18) * 1000,
+      minIntervalMs: num(env.RATE_MIN_INTERVAL_SECONDS, 4) * 1000,
       defaultPauseMs: num(env.RATE_PAUSE_MINUTES, 5) * 60_000,
+    },
+    /** How often each work is re-checked, by how alive it is. */
+    schedule: {
+      /** Ongoing, updated within `activeDays`. */
+      activeMs: num(env.SCHEDULE_ACTIVE_HOURS, 3) * 3600_000,
+      activeDays: num(env.SCHEDULE_ACTIVE_DAYS, 30),
+      /** Ongoing, updated between `activeDays` and `dormantDays` ago. */
+      midMs: num(env.SCHEDULE_MID_HOURS, 12) * 3600_000,
+      dormantDays: num(env.SCHEDULE_DORMANT_DAYS, 180),
+      /** Ongoing, not updated for more than `dormantDays`. */
+      dormantMs: num(env.SCHEDULE_DORMANT_HOURS, 48) * 3600_000,
+      /** Ongoing but untouched for `abandonedDays`: treated like complete. */
+      abandonedDays: num(env.SCHEDULE_ABANDONED_DAYS, 730),
+      /** Complete (or abandoned). */
+      doneMs: num(env.SCHEDULE_DONE_DAYS, 7) * 86400_000,
+      /** Series pages. */
+      seriesMs: num(env.SCHEDULE_SERIES_HOURS, 24) * 3600_000,
+      /** Works AO3 does not return back off from this, doubling each miss (up to 32x). */
+      missingMs: num(env.SCHEDULE_MISSING_HOURS, 6) * 3600_000,
+      /** Request budget of one slice (a search request covers 20 works; a series page or a work-page lookup counts 1). */
+      sliceRequests: num(env.SCHEDULE_SLICE_REQUESTS, 15),
+      /** Idle time between two slices. */
+      sliceGapMs: num(env.SCHEDULE_SLICE_GAP_SECONDS, 90) * 1000,
     },
     /** Optional AO3 session cookie so restricted (logged-in only) works resolve. */
     ao3Cookie: env.AO3_COOKIE || null,

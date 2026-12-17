@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#a4161a">
+  <title>Ao3Track</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23a4161a'/%3E%3Cpath d='M9 8h10a4 4 0 014 4v12H13a4 4 0 01-4-4zM9 20a4 4 0 014-4h10' fill='none' stroke='%23fff' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-state="loading">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <div class="shell">
+    <header class="side" id="side">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 8h10a4 4 0 014 4v12H13a4 4 0 01-4-4zM9 20a4 4 0 014-4h10"/></svg>
+        <div><strong>Ao3Track</strong><small id="server-line">Self-hosted</small></div>
+      </div>
+      <nav id="nav" aria-label="Sections" hidden></nav>
+      <div class="who" id="who" hidden>
+        <span class="who-name" id="who-name"></span>
+        <button class="btn ghost sm" id="logout" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
+      <div id="loading" class="loading" role="status">Loading…</div>
+
+      <section id="view-auth" class="auth" hidden aria-labelledby="auth-title">
+        <h1 id="auth-title">Welcome to Ao3Track</h1>
+        <p class="lead">Your reading positions, reading list and update notifications, kept on your own server.</p>
+        <div class="panel">
+          <div class="seg" role="tablist" aria-label="Account">
+            <button role="tab" id="tab-login" aria-selected="true" aria-controls="form-login" type="button">Sign in</button>
+            <button role="tab" id="tab-create" aria-selected="false" aria-controls="form-create" type="button" tabindex="-1">Create account</button>
+          </div>
+          <form id="form-login" class="stack" role="tabpanel" aria-labelledby="tab-login">
+            <label class="field"><span class="lbl">Username</span><input name="username" autocomplete="username" required></label>
+            <label class="field"><span class="lbl">Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+            <p class="err" role="alert" data-for="username"></p><p class="err" role="alert" data-for="password"></p>
+            <button class="btn primary" type="submit">Sign in</button>
+          </form>
+          <form id="form-create" class="stack" role="tabpanel" aria-labelledby="tab-create" hidden>
+            <label class="field"><span class="lbl">Username</span><input name="username" autocomplete="username" required></label>
+            <label class="field"><span class="lbl">Email <span class="muted">(optional)</span></span><input name="email" type="email" autocomplete="email"></label>
+            <label class="field"><span class="lbl">Password</span><input name="password" type="password" autocomplete="new-password" minlength="6" required><span class="hint">At least 6 characters.</span></label>
+            <p class="err" role="alert" data-for="username"></p><p class="err" role="alert" data-for="email"></p><p class="err" role="alert" data-for="password"></p>
+            <button class="btn primary" type="submit">Create account</button>
+            <p class="hint">Coming from the original Archive Track Reader service? Use the same username, then import your data from <em>Import &amp; export</em>. The first account created on a server is its owner.</p>
+          </form>
+        </div>
+      </section>
+
+      <div id="pages" hidden></div>
+      <footer>Ao3Track is an unofficial tool and is not affiliated with the Archive of Our Own or the OTW.</footer>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <dialog id="dlg" aria-modal="true"></dialog>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

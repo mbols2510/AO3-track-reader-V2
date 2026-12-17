@@ -1,48 +1,36 @@
 name: ao3track
 
-# Quick start:  cp .env.example .env  (set INTERNAL_TOKEN)  →  docker compose up -d
+# Quick start:  cp .env.example .env  →  docker compose up -d
 # Update:       docker compose pull && docker compose up -d
-# Dashboard:    http://localhost:8080      Tracker status: http://localhost:8081/api/status
+# Dashboard:    http://localhost:8080  (sync, AO3 tracker status, backups: all in one page)
 #
-# Uses the ready-made images from GitHub (AO3TRACK_VERSION in .env: "latest" by default,
-# or pin one such as 2.2.2). To build from source instead, add -f docker-compose.build.yml.
+# One container does everything: sync server, AO3 tracker, dashboard and scheduled backups.
+# Uses the ready-made image from GitHub (AO3TRACK_VERSION in .env: "latest" by default,
+# or pin one such as 2.6.0). To build from source instead, add -f docker-compose.build.yml.
 
 services:
-  tracksync:
-    image: ${AO3TRACK_IMAGES:-ghcr.io/mbols2510}/ao3track-tracksync:${AO3TRACK_VERSION:-latest}
+  ao3track:
+    image: ${AO3TRACK_IMAGES:-ghcr.io/mbols2510}/ao3track:${AO3TRACK_VERSION:-latest}
     restart: unless-stopped
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${TRACKSYNC_PORT:-8080}:8080"
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
     environment:
-      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN in .env (see .env.example)}
+      TZ: ${TZ:-UTC}
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
-      TRACKER_URL: http://tracker:8081
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
-      PUBLIC_URL: ${TRACKSYNC_PUBLIC_URL:-http://localhost:8080}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       LEGACY_API_URL: ${LEGACY_API_URL:-https://wenchy.net/ao3track/api}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
-    volumes:
-      - tracksync-data:/data
-
-  tracker:
-    image: ${AO3TRACK_IMAGES:-ghcr.io/mbols2510}/ao3track-tracker:${AO3TRACK_VERSION:-latest}
-    restart: unless-stopped
-    ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${TRACKER_PORT:-8081}:8081"
-    environment:
-      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN in .env (see .env.example)}
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
-      TRACKSYNC_URL: http://tracksync:8080
-      # How gently to treat AO3 (defaults ≈ 5 requests/minute, one at a time).
-      RATE_BURST: ${RATE_BURST:-2}
-      RATE_REFILL_SECONDS: ${RATE_REFILL_SECONDS:-12}
-      RATE_MIN_INTERVAL_SECONDS: ${RATE_MIN_INTERVAL_SECONDS:-2}
-      RATE_PAUSE_MINUTES: ${RATE_PAUSE_MINUTES:-5}
-      CACHE_TTL_HOURS: ${CACHE_TTL_HOURS:-6}
-      REFRESH_INTERVAL_HOURS: ${REFRESH_INTERVAL_HOURS:-6}
+      # How gently to treat AO3. The tracker also slows itself down after a rate limit.
+      RATE_BURST: ${RATE_BURST:-}
+      RATE_REFILL_SECONDS: ${RATE_REFILL_SECONDS:-}
+      RATE_MIN_INTERVAL_SECONDS: ${RATE_MIN_INTERVAL_SECONDS:-}
+      RATE_PAUSE_MINUTES: ${RATE_PAUSE_MINUTES:-}
+      CACHE_TTL_HOURS: ${CACHE_TTL_HOURS:-}
+      REFRESH_INTERVAL_HOURS: ${REFRESH_INTERVAL_HOURS:-}
+      WATCH_INTERVAL_MINUTES: ${WATCH_INTERVAL_MINUTES:-}
       USER_AGENT: ${USER_AGENT:-Ao3Track/2.0 (self-hosted personal reading tracker)}
       AO3_COOKIE: ${AO3_COOKIE:-}
       API_KEY: ${TRACKER_API_KEY:-}
@@ -52,15 +40,11 @@ services:
       # Auto-download: finished EPUBs are written to these folders (mounted below).
       LIBRARY_DIR_REGULAR: /library/regular
       LIBRARY_DIR_ADULT: /library/adult
-      WATCH_INTERVAL_MINUTES: ${WATCH_INTERVAL_MINUTES:-60}
     volumes:
-      - tracker-data:/data
+      - data:/data
+      - ${BACKUP_DIR_HOST:-./backups}:/backups
       - ${LIBRARY_REGULAR:-./library/regular}:/library/regular
       - ${LIBRARY_ADULT:-./library/adult}:/library/adult
-    depends_on:
-      tracksync:
-        condition: service_healthy
 
 volumes:
-  tracksync-data:
-  tracker-data:
+  data:

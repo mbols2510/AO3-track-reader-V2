@@ -43,6 +43,23 @@ $('#login').addEventListener('submit', async (e) => {
   });
   $('#login-err').textContent = r.errors ? Object.values(r.errors).join(' ') : r.error ?? '';
   refresh();
+
+// ---- tracker (for "Save to library" in AO3's Download menu) ----
+send<{ url: string; key: string }>({ type: 'TRACKER_GET' }).then((t) => { $<HTMLInputElement>('#tracker-url').value = t.url; $<HTMLInputElement>('#tracker-key').value = t.key; });
+$('#tracker-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = $<HTMLInputElement>('#tracker-url').value.trim();
+  const msg = $('#tracker-msg');
+  if (url) {
+    let origin: string;
+    try { origin = new URL(url).origin + '/*'; } catch { msg.textContent = 'That is not a valid URL.'; return; }
+    // Permission to talk to a self-hosted tracker must be requested inside the click.
+    const granted = await chrome.permissions.request({ origins: [origin] }).catch(() => false);
+    if (!granted) { msg.textContent = 'The extension needs permission to contact your tracker.'; return; }
+  }
+  await send({ type: 'TRACKER_SET', url, key: $<HTMLInputElement>('#tracker-key').value });
+  msg.textContent = 'Saved.';
+});
 });
 $('#logout').addEventListener('click', async () => { await send({ type: 'LOGOUT' }); refresh(); });
 $('#sync').addEventListener('click', async () => { $('#status-line').textContent = 'Syncing…'; await send({ type: 'DO_SYNC' }); refresh(); });

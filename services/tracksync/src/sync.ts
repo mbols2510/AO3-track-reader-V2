@@ -35,6 +35,12 @@ const fromDb = (r: Record<string, unknown>): WorkRow => ({
   location: r.location === null || r.location === undefined ? null : typeof r.location === 'string' ? int(r.location) : num(r.location),
 });
 
+/** The work id in a reading-list path such as "https://archiveofourown.org/works/123" (null for series and anything else). */
+export function readingListWorkId(path: string): number | null {
+  const m = path.match(/\/works\/(\d+)$/);
+  return m ? Number(m[1]) : null;
+}
+
 export class SyncStore {
   private s: Stmts;
   constructor(private readonly db: Db) {
@@ -104,7 +110,8 @@ export class SyncStore {
         const id = int(raw, -1);
         if (id <= 0) continue;
         n += Number(this.s.get('DELETE FROM works WHERE userid = ? AND id = ?').run(userid, id).changes);
-        this.s.get('DELETE FROM work_prefs WHERE userid = ? AND workid = ?').run(userid, id);
+        // Switches go with the position, unless the work is still in the reading list (then an opt-out must stick).
+        this.s.get("DELETE FROM work_prefs WHERE userid = ? AND workid = ? AND NOT EXISTS (SELECT 1 FROM reading_list r WHERE r.userid = ? AND r.path LIKE '%/works/' || CAST(? AS INTEGER))").run(userid, id, userid, id);
         this.s.get('INSERT OR REPLACE INTO deleted_works (userid, id, timestamp) VALUES (?, ?, ?)').run(userid, id, now);
       }
     });

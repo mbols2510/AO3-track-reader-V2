@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.6.0 — 2026-12-17
+
+### One container
+- **Sync, tracker, dashboard and backups are now a single container** (`ghcr.io/mbols2510/ao3track`) on one port. The reader and extension work unchanged: use the same address for *Sync server* and *Tracker*. A second hostname for the same server (e.g. an old `tracker.` name) keeps working.
+- **New dashboard**, rewritten as one friendly page: Overview (including AO3 tracker health), Reading list & works with bulk actions, Notifications, Backups, Connect apps, Import & export, Account. Same colours, works on phones.
+
+### New
+- **Scheduled backups** with a manager in the dashboard (owner only): daily/weekly/every-N-hours at a time you choose, keep the last N and/or delete after N days (the newest 3 are always kept), *Back up now*, download, delete, restore with a safety copy, cleanup preview. Mount a folder at `/backups` (`BACKUP_DIR_HOST`).
+- **Notifications are on by default** for every work in your reading list (first sight of a work is silent, so nothing floods). Switch single works off; that sticks.
+- **Save to library** in AO3's *Download* menu (reader and extension): *Regular* or *Adult* saves the EPUB straight into the tracker's library folder.
+- The reader shares your AO3 login with your tracker (setting: *Let my tracker use my AO3 login*), so its requests are made logged-in.
+
+### Fewer rate limits
+- The old pattern (a full re-check of everything every hour) kept re-triggering AO3's limit; once paused, every retry restarted the penalty. Now one scheduler checks works by need: ongoing & recently updated every 3 h, quieter ones every 12–48 h, finished works weekly, in small slices.
+- Gentler default pace (about 3 requests/minute), a rate limit halves the pace and it recovers slowly, a pause no longer retries background work in a loop, `Retry-After` is honoured. Tuning variables: see `.env.example`.
+- `/api/status` and the dashboard show how long a pass took, what is due and when the next check runs.
+
+### Fixes
+- **Reader update no longer stalls** at "close the application": the helper makes sure every reader process is gone, asks for the Windows permission prompt, checks the result, writes a log and reopens the reader. A failed update is reported on the next start.
+- **Taskbar pin keeps its icon** across updates: the installer no longer removes the old exe before writing the new one, and the shortcuts carry the reader's app ID. (Re-pin once after this update.)
+
+### Upgrading
+- **Servers:** replace the two containers by one. Put the contents of both data folders in one `/data` (`tracksync.db` and `tracker.db`), use the new `docker-compose.yml`, and remove `RATE_REFILL_SECONDS` / `RATE_MIN_INTERVAL_SECONDS` overrides to get the new pace. `INTERNAL_TOKEN` is no longer needed.
+- **Reader:** run `ArchiveTrackReader-2.6.0-x64.msi`. If *Install now* misbehaves on the old version, install the MSI by hand once.
+
 ## 2.5.1 — 2026-12-08
 
 ### Fixes

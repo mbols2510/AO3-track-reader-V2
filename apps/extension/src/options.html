@@ -30,6 +30,16 @@
     </section>
 
     <section class="card full">
+      <h2>Tracker <span class="muted small">(optional)</span></h2>
+      <p class="muted small">Your tracker service. When set, the AO3 Download menu gets "Save to library" entries.</p>
+      <form id="tracker-form">
+        <input id="tracker-url" placeholder="https://tracker.yourdomain.com" autocomplete="off">
+        <input id="tracker-key" type="password" placeholder="API key (only if the tracker has one)" autocomplete="off">
+        <button type="submit">Save</button> <span id="tracker-msg" class="muted small"></span>
+      </form>
+    </section>
+
+    <section class="card full">
       <h2>Display</h2>
       <div class="grid2">
         <label class="check"><input type="checkbox" data-k="tags.showRatingTags"> Show rating as a tag</label>

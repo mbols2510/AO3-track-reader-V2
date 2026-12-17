@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { isIP } from 'node:net';
-import type { WorkMeta } from '@ao3track/core';
+import type { WorkMeta, Priority } from '@ao3track/core';
 import { htmlToEpub, type FetchedImage } from './epub/build.ts';
 import { bookPath, removeOld, writeBook, type Category } from './library.ts';
 import type { Gateway } from './gateway.ts';
@@ -40,7 +40,7 @@ export async function fetchImage(url: string, fetchImpl: typeof fetch = fetch): 
  */
 export class Downloader {
   private chain: Promise<unknown> = Promise.resolve();
-  private active = new Set<string>();
+  private active = new Map<string, Promise<string>>();
   lastError: string | null = null;
   lastSaved: { workid: number; path: string; at: number } | null = null;
   total = 0;
@@ -49,24 +49,31 @@ export class Downloader {
 
   enabled(category: Category) { return !!this.config.libraryDirs[category]; }
 
-  /** One book at a time: conversion is CPU-heavy and AO3 is rate-limited anyway. */
-  download(workid: number, category: Category, meta: WorkMeta, sig: string): Promise<string | null> {
-    const key = `${workid}:${category}`;
-    if (this.active.has(key)) return Promise.resolve(null);
-    this.active.add(key);
-    const run = this.chain.then(() => this.run(workid, category, meta, sig)).finally(() => this.active.delete(key));
-    this.chain = run.catch(() => {});
-    return run.catch((e) => {
+  /** One book at a time: conversion is CPU-heavy and AO3 is rate-limited anyway. Errors are recorded, not thrown (watcher use). */
+  download(workid: number, category: Category, meta: WorkMeta, sig: string, priority: Priority = 'idle'): Promise<string | null> {
+    if (this.active.has(`${workid}:${category}`)) return Promise.resolve(null);
+    return this.save(workid, category, meta, sig, priority).catch((e) => {
       this.lastError = `${meta.title}: ${(e as Error).message}`;
       this.log.warn({ err: e, workid }, 'download failed');
       return null;
     });
   }
 
-  private async run(workid: number, category: Category, meta: WorkMeta, sig: string): Promise<string> {
+  /** Same, but throws on failure and joins a download of the same book that is already running (person-initiated saves). */
+  save(workid: number, category: Category, meta: WorkMeta, sig: string, priority: Priority = 'high'): Promise<string> {
+    const key = `${workid}:${category}`;
+    const running = this.active.get(key);
+    if (running) return running;
+    const run = this.chain.then(() => this.run(workid, category, meta, sig, priority)).finally(() => this.active.delete(key));
+    this.active.set(key, run);
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  private async run(workid: number, category: Category, meta: WorkMeta, sig: string, priority: Priority): Promise<string> {
     const root = this.config.libraryDirs[category];
     if (!root) throw new Error(`No library folder is set for "${category}" (LIBRARY_DIR_${category.toUpperCase()})`);
-    const html = await this.gw.downloadHtml(workid);
+    const html = await this.gw.downloadHtml(workid, priority);
     const book = await htmlToEpub(html, { workId: workid, series: meta.series[0] ? { title: meta.series[0].title, part: meta.series[0].part } : null, fetchImage: (u) => fetchImage(u, this.imageFetch).catch(() => null) });
     const path = bookPath(root, { workid, title: book.title || meta.title, series: book.series });
     await writeBook(path, book.epub);

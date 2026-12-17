@@ -2,14 +2,14 @@ import { app, BaseWindow, WebContentsView, ipcMain, shell, session, nativeTheme,
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import {
-  SyncEngine, isAo3Url, isAhead, filterFromUrl, readingListKey, workIdFromUrl, exportFromSyncServer, LEGACY_API,
+  SyncEngine, saveToLibrary, putAo3Cookie, ao3CookieHeader, type LibraryCategory, isAo3Url, isAhead, filterFromUrl, readingListKey, workIdFromUrl, exportFromSyncServer, LEGACY_API,
   type WorkChapter, type WorkChapterEx, type ReaderSettings,
 } from '@ao3track/core';
 import { parseWorkBlurbs, parseWorkPage } from '@ao3track/core/parse';
 import { JsonStore } from './jsonstore.ts';
 import { defaultState, defaultMeta, type AppState, type MetaCacheFile, type Prefs } from './state.ts';
 import { ReadingListService } from './readinglist.ts';
-import { checkForUpdate } from './updater.ts';
+import { checkForUpdate, reportPreviousUpdate } from './updater.ts';
 
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
@@ -29,6 +29,9 @@ let meta: JsonStore<MetaCacheFile>;
 let engine: SyncEngine;
 let rl: ReadingListService;
 let contentRect = { x: 0, y: TOOLBAR_H, width: 800, height: 600 };
+let ao3Session: Electron.Session;
+let cookieTimer: NodeJS.Timeout | null = null;
+let lastSharedCookie = '';
 let syncTimer: NodeJS.Timeout | null = null;
 let pageCssKey: string | null = null;
 let fontCssKey: string | null = null;
@@ -58,6 +61,27 @@ function pushReadingList() {
   toUi('readingList', rl.items());
 }
 
+// ---------------------------------------------------------------- tracker: AO3 login
+
+function scheduleCookieShare(ms: number) {
+  if (cookieTimer) clearTimeout(cookieTimer);
+  cookieTimer = setTimeout(() => void shareAo3Login(), ms);
+}
+
+/** Sends the AO3 login cookies to the tracker so its requests are made logged-in. Silent; skips when logged out. */
+async function shareAo3Login() {
+  const p = prefs();
+  const base = p.trackerUrl.trim();
+  if (!base || p.shareAo3Login === false || !ao3Session) return;
+  try {
+    const header = ao3CookieHeader(await ao3Session.cookies.get({ url: 'https://archiveofourown.org' }));
+    if (!header) return;
+    const stamp = `${base}\n${p.trackerKey}\n${header}`;
+    if (stamp === lastSharedCookie) return;
+    if (await putAo3Cookie(base, p.trackerKey, header)) lastSharedCookie = stamp;
+  } catch { /* best effort, and never log cookie values */ }
+}
+
 // ---------------------------------------------------------------- window
 
 function applyTheme() {
@@ -81,7 +105,9 @@ function createWindow() {
   win = new BaseWindow({
     width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y,
     minWidth: 720, minHeight: 480, title: 'Archive Track Reader',
-    icon: join(__dirname, 'icon.png'),
+    // Packaged on Windows the exe's own icon resource (icon.ico, all sizes) is used for the window and
+    // taskbar button; a PNG here would override it with one low-res bitmap and confuse the pinned icon.
+    icon: isWin && app.isPackaged ? undefined : join(__dirname, 'icon.png'),
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     titleBarOverlay: isWin ? { color: '#00000000', symbolColor: '#1d1b1a', height: TOOLBAR_H } : undefined,
     backgroundMaterial: isWin ? 'mica' : undefined,
@@ -320,6 +346,11 @@ function wireIpc() {
     }
   });
 
+  ipcMain.handle('page:libraryEnabled', () => !!prefs().trackerUrl.trim());
+  ipcMain.handle('page:librarySave', (_e, workid: number, category: LibraryCategory) => {
+    if (!Number.isInteger(workid) || workid <= 0 || (category !== 'regular' && category !== 'adult')) return { ok: false, error: 'Invalid request' };
+    return saveToLibrary(prefs().trackerUrl, prefs().trackerKey, workid, category);
+  });
   ipcMain.handle('page:shouldFilter', (_e, workid: number, authors: string[], tags: string[], series: number[]) => engine.filters().match(workid, authors, tags, series));
   ipcMain.handle('page:urlsInList', (_e, urls: string[]) => Object.fromEntries(urls.map((u) => [u, engine.inReadingList(u)])));
   ipcMain.on('page:nav', (_e, n: { next: string | null; prev: string | null }) => { nextUrl = n.next; prevUrl = n.prev; toUi('page', { next: n.next, prev: n.prev }); });
@@ -396,7 +427,8 @@ function wireIpc() {
     store.save();
     if (patch.theme) applyTheme();
     if (patch.fontSize !== undefined || patch.fontScope !== undefined) void applyFontSize();
-    if (trackerChanged) void rl.refresh(false);
+    if (trackerChanged) { void rl.refresh(false); lastSharedCookie = ''; }
+    if (trackerChanged || patch.shareAo3Login) scheduleCookieShare(1_000);
     pushState();
     if (patch.readingListSort || patch.readingListFilter || patch.readingListGroup) pushReadingList();
   });
@@ -471,7 +503,7 @@ function wireIpc() {
   });
   ipcMain.handle('ui:openExternal', (_e, url: string) => shell.openExternal(url));
   ipcMain.handle('ui:version', () => app.getVersion());
-  ipcMain.handle('ui:checkUpdate', () => checkForUpdate(win, prefs, () => store.save(), { manual: true, toast: (t) => toUi('toast', t) }));
+  ipcMain.handle('ui:checkUpdate', () => checkForUpdate(win, prefs, () => store.save(), { manual: true, toast: (t) => toUi('toast', t), exit: exitForUpdate }));
 }
 
 /** Merge exported data locally; everything added gets a fresh timestamp so sync treats it as new. */
@@ -505,26 +537,39 @@ app.whenReady().then(() => {
   engine = new SyncEngine(store.data.sync, (s) => { store.data.sync = s; store.save(); });
   engine.onChange(() => toUi('syncStatus', { status: engine.status, lastSyncAt: engine.state.lastSyncAt, lastSyncError: engine.state.lastSyncError }));
 
-  const ao3Session = session.fromPartition(AO3_PARTITION);
+  ao3Session = session.fromPartition(AO3_PARTITION);
+  const ses = ao3Session;
   // Background lookups share the reader's AO3 cookies, so restricted works resolve when logged in.
-  rl = new ReadingListService(engine, meta, prefs, (url, init) => ao3Session.fetch(url, init));
+  rl = new ReadingListService(engine, meta, prefs, (url, init) => ses.fetch(url, init));
   rl.on('changed', pushReadingList);
   // Background pauses only show as a quiet line in the reading list; the banner is
   // reserved for when AO3 blocks the page you're reading (see 'page:rateLimited').
   rl.on('status', (s) => toUi('refreshStatus', s));
   nativeTheme.on('updated', applyTheme);
+  // Keep the tracker logged in to AO3 as the reader is (cookie values are never logged).
+  ses.cookies.on('changed', (_e, c) => { if (/archiveofourown\.org$/i.test(c.domain ?? '')) scheduleCookieShare(5_000); });
+  scheduleCookieShare(4_000);
 
   wireIpc();
   createWindow();
   rl.startSchedule();
+  reportPreviousUpdate(win);
   setInterval(() => void engine.sync().then(pushState), 30 * 60_000);
   setTimeout(() => void engine.sync().then(() => { pushState(); pushReadingList(); }), 2_000);
   // Update check (via the tracker): shortly after start, then daily while left open.
   if (app.isPackaged || process.env.AO3TRACK_UPDATE_CHECK) {
-    const auto = () => void checkForUpdate(win, prefs, () => store.save(), { manual: false, toast: (t) => toUi('toast', t) });
+    const auto = () => void checkForUpdate(win, prefs, () => store.save(), { manual: false, toast: (t) => toUi('toast', t), exit: exitForUpdate });
     setTimeout(auto, 15_000);
     setInterval(auto, 24 * 3600_000);
   }
 });
+
+/** Leaves nothing running: close every view, then exit hard so the installer can replace the exe. */
+function exitForUpdate() {
+  try { store?.flush(); meta?.flush(); } catch { /* best effort */ }
+  for (const v of [page, ui]) { try { v?.webContents.close(); } catch { /* already gone */ } }
+  try { win?.destroy(); } catch { /* already gone */ }
+  app.exit(0);
+}
 
 app.on('before-quit', () => { store?.flush(); meta?.flush(); });

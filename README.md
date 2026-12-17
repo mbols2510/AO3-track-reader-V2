@@ -4,8 +4,7 @@ A revival of [Ao3-Tracker](https://github.com/wench/Ao3-Tracker) (archived 2019)
 
 | Piece | What it is | Replaces |
 |---|---|---|
-| **TrackSync** (`services/tracksync`, Docker) | Accounts, sync API and a web dashboard. Speaks the original wire protocol. | The ASP.NET `Ao3tracksync` service on wenchy.net |
-| **Tracker** (`services/tracker`, Docker) | Rate-limited, caching gateway to AO3. Refreshes everyone's reading list on a schedule. | New — the original apps each scraped AO3 themselves |
+| **Server** (`services/ao3track`, one Docker container) | Accounts + sync API (`services/tracksync`, speaks the original wire protocol), a rate-limited caching gateway to AO3 that checks your reading list on a schedule (`services/tracker`), the web dashboard and scheduled backups. | The ASP.NET `Ao3tracksync` service on wenchy.net; the original apps each scraped AO3 themselves |
 | **Archive Track Reader** (`apps/reader`, Windows MSI) | Desktop reader (Electron) with a reading-list sidebar. | The Xamarin UWP / Store app |
 | **Browser extension** (`apps/extension`) | Manifest V3 for Chrome, Edge and Firefox. | The 2017 MV2 extension |
 
@@ -18,20 +17,20 @@ Everything is TypeScript on current runtimes: Node 24, Fastify 5, Electron 44, T
 ### 1. Run the servers
 
 ```sh
-cp .env.example .env          # then set INTERNAL_TOKEN (openssl rand -hex 32)
+cp .env.example .env          # optional: set TZ, ports, folders
 docker login ghcr.io -u mbols2510   # once; password = a classic token with read:packages
 docker compose up -d
 ```
 
 This downloads the ready-made images (`AO3TRACK_VERSION=latest` in `.env`, or pin a version). Update later with `docker compose pull && docker compose up -d`. To build from source instead: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
-Open the dashboard at **http://localhost:8080** and create your account. The tracker's status is at http://localhost:8081/api/status.
+Open the dashboard at **http://localhost:8080** and create your account. Sync, tracker status and backups are all in that one page; use the same address for *Sync server* and *Tracker* in the reader.
 
 By default both ports are only reachable from the same PC. To use them from other devices, set `BIND_ADDRESS=0.0.0.0` and `TRACKSYNC_PUBLIC_URL=http://<your-pc>:8080` in `.env` (and put it behind HTTPS if it's reachable from outside your home network). Once your accounts exist, set `ALLOW_REGISTRATION=false`.
 
 ### Remote access (your own domain)
 
-Point `sync.<domain>` and `tracker.<domain>` at your home IP, forward ports 80 and 443 to this machine, fill in the remote-access section of `.env` (including `TRACKER_API_KEY`), then:
+Point `sync.<domain>` (and optionally `tracker.<domain>` as a second name for the same server) at your home IP, forward ports 80 and 443 to this machine, fill in the remote-access section of `.env` (including `TRACKER_API_KEY`), then:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d

@@ -4,6 +4,7 @@ import type { Gateway } from './gateway.ts';
 import type { MetaCache } from './cache.ts';
 import type { Downloader } from './downloader.ts';
 import type { Config } from './config.ts';
+import type { Scheduler } from './scheduler.ts';
 import { isCategory, type Category } from './library.ts';
 
 export interface WatchUser { userid: number; notify: boolean; download: Category | null; ntfy: NtfyTarget | null }
@@ -12,8 +13,12 @@ export interface WatchTarget { workid: number; users: WatchUser[] }
 /** What identifies one version of a work. The blurb's date is day-level, so chapters and words catch same-day edits. */
 export const workSig = (m: WorkMeta) => `${m.chaptersPublished ?? ''}|${m.updated ?? ''}|${m.words ?? ''}`;
 
+/** Never fetch more than this many never-seen works on a watch run's own account; the scheduler spreads the rest. */
+const UNSEEN_CAP = 40;
+
 /**
- * Checks the works people asked to be told about / save, and acts when a new version appears:
+ * Acts on the works people asked to be told about / save when a new version appears. It reads the metadata cache;
+ * the Scheduler keeps that cache fresh at its own pace, so a watch run costs (almost) no AO3 requests:
  * an ntfy message per user, and an EPUB in the chosen library. First sight of a work only records
  * its current version (no notification), so turning a switch on never floods you.
  */
@@ -23,6 +28,7 @@ export class Watcher {
   lastResult: { works: number; notified: number; downloaded: number; error?: string } | null = null;
   private timer: NodeJS.Timeout | null = null;
   private again: 'full' | 'quick' | null = null;
+  scheduler: Scheduler | null = null;
 
   constructor(private gw: Gateway, private cache: MetaCache, private downloader: Downloader, private config: Config, private log: FastifyBaseLogger, private ntfyFetch: typeof fetch = fetch) {}
 
@@ -51,8 +57,8 @@ export class Watcher {
   }
 
   /**
-   * `quick` only looks up works the cache has never seen (used right after someone flips a switch),
-   * otherwise stale ones are re-fetched first so changes show up.
+   * Evaluates every watched work against the cache. `quick` only looks up works the cache has never seen
+   * (used right after someone flips a switch); a full run also lets the scheduler fetch one slice of due works first.
    */
   async runOnce(opts: { quick?: boolean } = {}) {
     if (this.running) { this.again = opts.quick && this.again !== 'full' ? 'quick' : 'full'; return this.lastResult; }
@@ -63,8 +69,11 @@ export class Watcher {
       result.works = targets.length;
       this.cache.pruneWatch(targets.map((t) => t.workid));
       const ids = targets.map((t) => t.workid);
-      // Fresh enough = checked within 90% of the interval, so every run re-checks everything once.
-      await this.gw.refresh(ids, opts.quick ? Number.POSITIVE_INFINITY : this.config.watchIntervalMs * 0.9);
+      if (!opts.quick && this.scheduler) await this.scheduler.runSlice();
+      // Works never seen get a baseline right away (a few); the scheduler picks up the rest in bounded slices.
+      const cachedNow = this.cache.getWorks(ids);
+      const unseen = ids.filter((id) => !cachedNow.has(id)).slice(0, UNSEEN_CAP);
+      if (unseen.length) await this.gw.refresh(unseen, Number.POSITIVE_INFINITY);
       const known = this.cache.getWorks(ids);
       for (const t of targets) {
         const meta = known.get(t.workid)?.meta;

@@ -1,56 +1,30 @@
-import type { FastifyBaseLogger } from 'fastify';
-import type { Gateway } from './gateway.ts';
+import type { Scheduler } from './scheduler.ts';
 import type { Config } from './config.ts';
 
 /**
- * Periodically refreshes every work and series in anyone's reading list, at
- * low priority, so the apps can read unread-chapter counts from the cache
- * instead of each scraping AO3 themselves.
+ * Compatibility facade over the Scheduler (there is one source of truth for "which works are due").
+ * It keeps the old `refresher` status fields and "refresh now" entry point working.
  */
 export class Refresher {
-  running = false;
-  lastRun: number | null = null;
-  lastResult: { works: number; series: number; error?: string } | null = null;
-  private timer: NodeJS.Timeout | null = null;
+  constructor(private scheduler: Scheduler, private config: Config) {}
 
-  constructor(private gw: Gateway, private config: Config, private log: FastifyBaseLogger) {}
-
-  start() {
-    if (!this.config.refreshIntervalMs || !this.config.tracksyncUrl || !this.config.internalToken) {
-      this.log.info('reading-list refresher disabled (needs TRACKSYNC_URL, INTERNAL_TOKEN and REFRESH_INTERVAL_HOURS > 0)');
-      return;
-    }
-    // First run shortly after start, then on the interval.
-    this.timer = setTimeout(() => void this.loop(), 30_000);
+  get enabled() { return this.scheduler.enabled; }
+  get running() { return this.scheduler.running; }
+  get lastRun(): number | null { return this.scheduler.lastSlice?.at ?? null; }
+  get lastResult(): { works: number; series: number; error?: string } | null {
+    const s = this.scheduler.lastSlice;
+    return s ? { works: s.works, series: s.series, ...(s.error ? { error: s.error } : {}) } : null;
   }
 
-  stop() { if (this.timer) clearTimeout(this.timer); }
-
-  private async loop() {
-    await this.runOnce().catch(() => {});
-    this.timer = setTimeout(() => void this.loop(), this.config.refreshIntervalMs);
-  }
-
-  async runOnce() {
-    if (this.running) return this.lastResult;
-    this.running = true;
-    try {
-      const r = await fetch(`${this.config.tracksyncUrl}/internal/reading-list-targets`, {
-        headers: { 'x-internal-token': this.config.internalToken ?? '' },
-      });
-      if (!r.ok) throw new Error(`tracksync returned HTTP ${r.status}`);
-      const { works, series } = (await r.json()) as { works: number[]; series: number[] };
-      this.log.info({ works: works.length, series: series.length }, 'refreshing reading-list targets');
-      for (const s of series) await this.gw.series(s, 'low');
-      await this.gw.works(works, { priority: 'low' });
-      this.lastResult = { works: works.length, series: series.length };
-    } catch (e) {
-      this.lastResult = { works: 0, series: 0, error: (e as Error).message };
-      this.log.warn({ err: e }, 'refresh failed');
-    } finally {
-      this.running = false;
-      this.lastRun = Date.now();
-    }
+  /** Starts a slice soon. With `force`, everything counts as due (still processed in bounded slices). */
+  async runOnce(force = false) {
+    this.scheduler.kick(force);
     return this.lastResult;
   }
+
+  /** Kept for the status payload. */
+  get intervalHours() { return this.config.schedule.activeMs / 3600_000; }
+
+  start() { /* the scheduler runs itself */ }
+  stop() { /* idem */ }
 }

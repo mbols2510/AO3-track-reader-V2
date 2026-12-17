@@ -86,3 +86,85 @@ test('per-work notify / auto-download switches and ntfy settings (dashboard righ
   await app.close();
   await new Promise((r) => other.close(r));
 });
+
+import { PrefsStore, NOTIFY_DEFAULT } from '../services/tracksync/src/prefs.ts';
+import { SyncStore } from '../services/tracksync/src/sync.ts';
+
+const listPath = (id: number) => `https://archiveofourown.org/works/${id}`;
+
+function seeded() {
+  const db = openDb(':memory:');
+  const ins = db.prepare("INSERT INTO users (username, pwhash, created) VALUES (?, 'x', 0)");
+  const u1 = Number(ins.run('ann').lastInsertRowid), u2 = Number(ins.run('bob').lastInsertRowid);
+  const store = new SyncStore(db), prefs = new PrefsStore(db);
+  store.syncReadingList(u1, { last_sync: 0, paths: { [listPath(1)]: 100, [listPath(2)]: 100, 'https://archiveofourown.org/series/5': 100 } });
+  store.syncReadingList(u2, { last_sync: 0, paths: { [listPath(2)]: 100 } });
+  return { db, store, prefs, u1, u2 };
+}
+
+test('notifications are on by default for every reading-list work; an opt-out sticks', () => {
+  const { store, prefs, u1, u2, db } = seeded();
+  assert.equal(NOTIFY_DEFAULT, true);
+  // No rows at all, yet both works notify (series are not works).
+  assert.deepEqual(prefs.all(u1), { 1: { notify: true, download: null }, 2: { notify: true, download: null } });
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM work_prefs').get() as { n: number }).n), 0);
+
+  // Switch one off: kept as an explicit row.
+  prefs.set(u1, [1], { notify: false });
+  assert.deepEqual(prefs.all(u1)['1'], { notify: false, download: null });
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM work_prefs WHERE notify = 0').get() as { n: number }).n), 1);
+  // Setting a download keeps the opt-out; clearing the download keeps the row (still not the default).
+  prefs.set(u1, [1], { download: 'regular' });
+  assert.deepEqual(prefs.all(u1)['1'], { notify: false, download: 'regular' });
+  prefs.set(u1, [1], { download: null });
+  assert.deepEqual(prefs.all(u1)['1'], { notify: false, download: null });
+  // Switching back on equals the default: the row goes away.
+  prefs.set(u1, [1], { notify: true });
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM work_prefs').get() as { n: number }).n), 0);
+
+  // Another user's list is independent.
+  prefs.set(u1, [2], { notify: false });
+  assert.equal(prefs.all(u2)['2']!.notify, true);
+
+  // Deleting a reading position keeps the opt-out while the work is still in the reading list…
+  store.deleteWorks(u1, [2]);
+  assert.equal(prefs.all(u1)['2']!.notify, false);
+  // …and a work that left the reading list leaves nothing behind that says anything.
+  store.syncReadingList(u1, { last_sync: 1000, paths: { [listPath(1)]: 100 } });
+  assert.deepEqual(Object.keys(prefs.all(u1)), ['1'], 'the opt-out of a work no longer listed is not reported');
+  assert.deepEqual(prefs.watchTargets().filter((t) => t.workid === 2).flatMap((t) => t.users.map((u) => u.userid)), [u2]);
+});
+
+test('watch targets: reading-list works of every user, explicit rows, ntfy joined, opt-outs and missing ntfy handled', () => {
+  const { prefs, u1, u2 } = seeded();
+  prefs.setNtfy(u1, { url: 'https://ntfy.example.com', topic: 'ann' });          // bob has no ntfy settings
+  prefs.set(u1, [2], { notify: false });                                        // ann opted out of 2
+  prefs.set(u1, [99], { notify: true, download: 'adult' });                     // explicit, not in the reading list
+  const t = prefs.watchTargets();
+  assert.deepEqual(t.map((x) => x.workid), [1, 2, 99]);
+  const ann = { url: 'https://ntfy.example.com', topic: 'ann', token: null };
+  assert.deepEqual(t[0]!.users, [{ userid: u1, notify: true, download: null, ntfy: ann }]);
+  assert.deepEqual(t[1]!.users, [{ userid: u2, notify: true, download: null, ntfy: null }], 'ann opted out; bob without ntfy is listed with ntfy: null');
+  assert.deepEqual(t[2]!.users, [{ userid: u1, notify: true, download: 'adult', ntfy: ann }]);
+  // An opted-out work that still has an auto-download is a target for the download only.
+  prefs.set(u1, [2], { download: 'regular' });
+  assert.deepEqual(prefs.watchTargets().find((x) => x.workid === 2)!.users.find((u) => u.userid === u1), { userid: u1, notify: false, download: 'regular', ntfy: ann });
+});
+
+test('HTTP: work-prefs shows the effective defaults, the opt-out persists, /info has notifyDefault', async () => {
+  const db = openDb(':memory:');
+  const app = await buildApp(db, loadConfig({ INTERNAL_TOKEN: 'tok' } as NodeJS.ProcessEnv));
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api`;
+  assert.equal((await (await fetch(`${url}/v2/info`)).json()).notifyDefault, true);
+  const c = new TrackSyncClient(url);
+  const made = await c.create('fay', 'hunter22') as { credential: string };
+  c.auth = { username: 'fay', credential: made.credential };
+  await c.syncReadingList({ last_sync: 0, paths: { [listPath(31)]: 1, [listPath(32)]: 1 } });
+  assert.deepEqual(await c.workPrefs(), { 31: { notify: true, download: null }, 32: { notify: true, download: null } });
+  await c.setWorkPrefs([31], { notify: false });
+  assert.deepEqual(await c.workPrefs(), { 31: { notify: false, download: null }, 32: { notify: true, download: null } });
+  const targets = await (await fetch(`${url.replace('/api', '')}/internal/watch-targets`, { headers: { 'x-internal-token': 'tok' } })).json();
+  assert.deepEqual(targets.works.map((w: { workid: number }) => w.workid), [32]);
+  await app.close();
+});

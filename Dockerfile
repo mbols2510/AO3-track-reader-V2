@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# One Dockerfile, two images:  docker build --target tracksync .   /   --target tracker .
+# One Dockerfile. The image to use is  --target ao3track  (sync + tracker + dashboard + backups in one container).
+# The older split images (--target tracksync / --target tracker) still build for anyone who prefers two containers.
 
 # ---------- build everything once ----------
 FROM node:24-alpine AS build
@@ -17,6 +18,7 @@ RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build -w services/tracksync \
  && npm run build -w services/tracker \
+ && npm run build -w services/ao3track \
  && npm run build -w apps/extension
 
 # ---------- shared runtime: just Node + a bundled file ----------
@@ -50,4 +52,16 @@ COPY --from=build --chown=node:node /src/apps/extension/dist/ao3track-extension-
 ENV PORT=8081 DB_PATH=/data/tracker.db DOWNLOADS_DIR=/app/downloads
 EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD wget -qO- http://127.0.0.1:8081/healthz >/dev/null || exit 1
+CMD ["node", "server.js"]
+
+# ---------- Ao3Track: everything in one container (recommended) ----------
+FROM runtime AS ao3track
+RUN apk add --no-cache font-noto font-noto-cjk
+COPY --from=build --chown=node:node /src/services/ao3track/dist ./
+COPY --from=build --chown=node:node /src/apps/extension/dist/ao3track-extension-*.zip ./downloads/
+RUN mkdir -p /backups && chown node:node /backups
+ENV PORT=8080 DATA_DIR=/data BACKUP_DIR=/backups DOWNLOADS_DIR=/app/downloads
+EXPOSE 8080
+VOLUME /backups
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
 CMD ["node", "server.js"]

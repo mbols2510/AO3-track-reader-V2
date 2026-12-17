@@ -1,16 +1,12 @@
 # Remote access through a Cloudflare Tunnel: no port forwarding, works behind CGNAT.
-# Domain must use Cloudflare DNS. Public hostnames are set in the Cloudflare dashboard:
-#   sync.<domain>    -> http://tracksync:8080
-#   tracker.<domain> -> http://tracker:8081
+# Domain must use Cloudflare DNS. Public hostname is set in the Cloudflare dashboard:
+#   sync.<domain>  -> http://ao3track:8080     (point tracker.<domain> at the same service if you like)
 #   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
 services:
-  tracksync:
+  ao3track:
     environment:
       TRUST_PROXY: "true"
       PUBLIC_URL: https://${SYNC_DOMAIN:?Set SYNC_DOMAIN in .env}
-
-  tracker:
-    environment:
       API_KEY: ${TRACKER_API_KEY:?Set TRACKER_API_KEY in .env before exposing the tracker}
 
   cloudflared:
@@ -19,4 +15,4 @@ services:
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
-    depends_on: [tracksync, tracker]
+    depends_on: [ao3track]

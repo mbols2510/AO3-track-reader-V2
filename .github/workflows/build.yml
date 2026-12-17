@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: { contents: read, packages: write }
     strategy:
-      matrix: { target: [tracksync, tracker] }
+      matrix: { target: [ao3track] }
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3

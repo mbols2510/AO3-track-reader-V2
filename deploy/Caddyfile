@@ -3,17 +3,13 @@
 	email {$ACME_EMAIL}
 }
 
-{$SYNC_DOMAIN} {
+# One server does sync, tracker and dashboard. TRACKER_DOMAIN is optional: it is just a second
+# name for the same server (so readers set up with a separate tracker address keep working).
+{$SYNC_DOMAIN}, {$TRACKER_DOMAIN:sync-only.invalid} {
 	encode zstd gzip
-	# Container-to-container endpoint: never needed from outside.
+	# Container-internal endpoints: never needed from outside.
 	respond /internal/* 404
-	reverse_proxy tracksync:8080
-	header Strict-Transport-Security "max-age=31536000"
-}
-
-{$TRACKER_DOMAIN} {
-	encode zstd gzip
-	# /api/* requires TRACKER_API_KEY (enforced by the tracker itself).
-	reverse_proxy tracker:8081
+	# /api/tracker routes require TRACKER_API_KEY (enforced by the server itself).
+	reverse_proxy ao3track:8080
 	header Strict-Transport-Security "max-age=31536000"
 }

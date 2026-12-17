@@ -9,6 +9,24 @@ const here = import.meta.dirname;
 const { version } = JSON.parse(readFileSync(resolve(here, 'package.json'), 'utf8'));
 const src = resolve(here, 'out/ArchiveTrackReader-win32-x64');
 const outMsi = resolve(here, `out/ArchiveTrackReader-${version}-x64.msi`);
+// ---------------------------------------------------------------------------------------------
+// Why a pinned taskbar icon went blank after an update, and what this file does about it:
+//  1. The upgrade used to schedule RemoveExistingProducts After=InstallValidate, i.e. the old
+//     product (and its ArchiveTrackReader.exe - the target of the user's pin) was deleted BEFORE the
+//     new files were written. For a while the pin pointed at nothing, Explorer cached the "missing
+//     target" default icon and kept it. Now it runs After=InstallFinalize: the new files are
+//     installed first (component GUIDs are deterministic, so the old product's removal only drops
+//     files that no longer exist; shared components keep their refcount) and the exe is never absent.
+//  2. The Start Menu/Desktop shortcuts had no System.AppUserModel.ID, so Windows could not tie the
+//     running window (reader calls app.setAppUserModelId('org.ao3track.reader')) to the shortcut/pin.
+//     wixl has no <ShortcutProperty>, so after building we add rows to the MsiShortcutProperty table
+//     with msibuild (same msitools package). The property key is the documented
+//     "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5" (System.AppUserModel.ID) form WiX itself emits.
+//  3. The window/taskbar icon comes from the exe's resource (assets/icon.ico: 16-256 px, set by
+//     package-win.mjs); main.ts no longer overrides it with icon.png in packaged Windows builds.
+// ---------------------------------------------------------------------------------------------
+const APP_USER_MODEL_ID = 'org.ao3track.reader'; // keep equal to app.setAppUserModelId in main.ts
+
 // Never change: Windows uses this to recognise upgrades of the same product.
 const UPGRADE_CODE = '7C5B1F7E-3A41-4F0B-9E7D-2B8A6C1D4E90';
 
@@ -54,7 +72,7 @@ const wxs = `<?xml version="1.0" encoding="utf-8"?>
       <UpgradeVersion Minimum="${version}.0" IncludeMinimum="no" OnlyDetect="yes" Property="NEWERVERSIONDETECTED"/>
     </Upgrade>
     <InstallExecuteSequence>
-      <RemoveExistingProducts After="InstallValidate"/>
+      <RemoveExistingProducts After="InstallFinalize"/>
     </InstallExecuteSequence>
 
     <!-- Always write every file on install/upgrade. Windows otherwise decides per file, before the
@@ -100,4 +118,17 @@ ${componentRefs.map((c) => `      <ComponentRef Id="${c}"/>`).join('\n')}
 const wxsPath = resolve(here, 'out/ArchiveTrackReader.wxs');
 writeFileSync(wxsPath, wxs);
 execFileSync('wixl', ['-a', 'x64', '-o', outMsi, wxsPath], { stdio: 'inherit' });
+
+// Stamp both shortcuts with the AppUserModelID (see note 2 above).
+const idt = resolve(here, 'out/MsiShortcutProperty.idt');
+const AUMID_KEY = '{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5';
+writeFileSync(idt, [
+  'MsiShortcutProperty\tShortcut_\tPropertyKey\tPropVariantValue',
+  's72\ts72\ts72\ts255',
+  'MsiShortcutProperty\tMsiShortcutProperty',
+  `AumidStartMenu\tStartMenuLnk\t${AUMID_KEY}\t${APP_USER_MODEL_ID}`,
+  `AumidDesktop\tDesktopLnk\t${AUMID_KEY}\t${APP_USER_MODEL_ID}`,
+  '',
+].join('\r\n'));
+execFileSync('msibuild', [outMsi, '-i', idt], { stdio: 'inherit' });
 console.log(`${componentRefs.length} files -> ${outMsi}`);

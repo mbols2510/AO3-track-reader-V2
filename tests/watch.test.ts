@@ -7,7 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import * as cheerio from 'cheerio';
-import { Ao3RateLimiter, normaliseNtfy, sendNtfy } from '../packages/core/src/index.ts';
+import { Ao3RateLimiter, normaliseNtfy, sendNtfy, TrackSyncClient, authHeader } from '../packages/core/src/index.ts';
+import { openDb } from '../services/tracksync/src/db.ts';
+import { buildApp as buildSync } from '../services/tracksync/src/app.ts';
+import { loadConfig as loadSyncConfig } from '../services/tracksync/src/config.ts';
 import { buildApp } from '../services/tracker/src/app.ts';
 import { loadConfig } from '../services/tracker/src/config.ts';
 import { htmlToEpub } from '../services/tracker/src/epub/build.ts';
@@ -212,7 +215,7 @@ test('watcher: notifies once per update, downloads into the chosen library, base
 
   // The author posts a chapter. Force a re-check by making the cache stale.
   chapters = 4;
-  cfg.watchIntervalMs = 1; // everything counts as stale
+  Object.assign(cfg.schedule, { activeMs: 1, midMs: 1, dormantMs: 1, doneMs: 1 }); // everything counts as due
   r = await app.watcher.runOnce();
   assert.equal(r?.notified, 2, 'user 1 for 700, user 2 for 701; 702 has no ntfy settings');
   assert.equal(r?.downloaded, 2);
@@ -253,4 +256,135 @@ test('tracker: downloads are skipped, not crashed, when a library folder is not 
   assert.deepEqual(status.watcher.libraries, { regular: false, adult: false });
   await app.close();
   await new Promise((r) => sync.close(r));
+});
+
+/** A fake AO3 that serves search blurbs (chapters follow `state.chapters`), download pages, and can be told to rate-limit downloads. */
+function fakeAo3(state: { chapters: number; limitDownloads?: boolean; hide?: number[] }) {
+  const calls: string[] = [];
+  const fetch = async (url: string) => {
+    calls.push(url);
+    const u = new URL(url);
+    if (u.pathname.startsWith('/downloads/')) {
+      if (state.limitDownloads) return new Response('Retry later', { status: 429, headers: { 'Retry-After': '600' } });
+      return new Response(ao3Html(Number(u.pathname.split('/')[2]), { title: 'Saved Work', chapters: state.chapters }));
+    }
+    if (/^\/works\/\d+/.test(u.pathname)) return new Response('nope', { status: 404 });
+    const ids = [...(u.searchParams.get('work_search[query]') ?? '').matchAll(/\d+/g)].map((m) => Number(m[0])).filter((i) => !state.hide?.includes(i));
+    return new Response(searchPage(ids.map((i) => blurb(i, { title: `Work ${i}`, ch: `${state.chapters}/10` }))));
+  };
+  return { fetch, calls };
+}
+
+const fastCfg = (extra: Record<string, string>) => loadConfig({ DB_PATH: ':memory:', RATE_REFILL_SECONDS: '0.001', RATE_MIN_INTERVAL_SECONDS: '0', REFRESH_INTERVAL_HOURS: '0', WATCH_INTERVAL_MINUTES: '0', ...extra } as NodeJS.ProcessEnv);
+
+test('POST /api/library/save: saves at high priority, answers with the path, and the watcher does not download it again', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ao3save-'));
+  const state = { chapters: 3, limitDownloads: false, hide: [404] as number[] };
+  const ao3 = fakeAo3(state);
+  let targets: unknown[] = [];
+  const sync = createServer((req, res) => {
+    if (req.url === '/internal/watch-targets') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ works: targets })); } else { res.statusCode = 404; res.end(); }
+  });
+  await new Promise<void>((r) => sync.listen(0, '127.0.0.1', r));
+  const cfg = fastCfg({ API_KEY: 'k3y', INTERNAL_TOKEN: 'tok', TRACKSYNC_URL: `http://127.0.0.1:${(sync.address() as AddressInfo).port}`, LIBRARY_DIR_REGULAR: join(root, 'regular') });
+  const app = await buildApp(cfg, ao3.fetch, undefined, { imageFetch: (async () => new Response('', { status: 404 })) as unknown as typeof fetch });
+  const key = { 'x-api-key': 'k3y' };
+  const save = (payload: unknown, headers: Record<string, string> = key) => app.inject({ method: 'POST', url: '/api/library/save', headers, payload: payload as object });
+
+  assert.equal((await save({ workid: 900, category: 'regular' }, {})).statusCode, 401, 'API key like every /api route');
+  assert.equal((await save({ workid: 'x', category: 'regular' })).statusCode, 400);
+  assert.equal((await save({ workid: 900, category: 'weird' })).statusCode, 400);
+  const noLib = await save({ workid: 900, category: 'adult' });
+  assert.equal(noLib.statusCode, 409);
+  assert.match(noLib.json().error, /LIBRARY_DIR_ADULT/);
+  assert.equal(ao3.calls.length, 0, 'nothing was fetched for a request that cannot succeed');
+
+  // Unknown work: metadata is fetched at high priority, then the download. The call returns after the file exists.
+  const r = await save({ workid: 900, category: 'regular' });
+  assert.equal(r.statusCode, 200, r.body);
+  const body = r.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.title, 'Work 900');
+  assert.ok(existsSync(body.path), 'the EPUB is on disk when the call returns');
+  assert.ok(body.path.startsWith(join(root, 'regular')));
+  assert.ok(ao3.calls.some((u) => u.includes('/downloads/900/')));
+
+  // The watcher wants the same book in the same category: same version, so no second download.
+  targets = [{ workid: 900, users: [{ userid: 1, notify: false, download: 'regular', ntfy: null }] }];
+  const before = ao3.calls.filter((u) => u.includes('/downloads/')).length;
+  const w = await app.watcher.runOnce({ quick: true });
+  assert.equal(w?.downloaded, 0, 'dedupe: the saved version is recorded');
+  assert.equal(ao3.calls.filter((u) => u.includes('/downloads/')).length, before);
+
+  // A new chapter: saving again replaces the file in place.
+  state.chapters = 4;
+  const again = await save({ workid: 900, category: 'regular' });
+  assert.equal(again.statusCode, 200);
+  assert.equal(again.json().path, body.path);
+
+  // Not on AO3 (search and page both come back empty).
+  const gone = await save({ workid: 404, category: 'regular' });
+  assert.equal(gone.statusCode, 404);
+  assert.ok(gone.json().error);
+
+  // AO3 rate limits the download itself: 503 right away, with when to come back.
+  state.limitDownloads = true;
+  const limited = await save({ workid: 900, category: 'regular' });
+  assert.equal(limited.statusCode, 503, limited.body);
+  assert.ok(limited.json().retryAt > Date.now() + 5 * 60_000);
+  // …and while paused nothing else is sent.
+  const calls = ao3.calls.length;
+  const paused = await save({ workid: 901, category: 'regular' });
+  assert.equal(paused.statusCode, 503);
+  assert.equal(ao3.calls.length, calls);
+  assert.ok(paused.json().retryAt);
+
+  await app.close();
+  await new Promise((r) => sync.close(r));
+});
+
+test('notifications on by default: the backfill for existing reading-list works is silent, a later update notifies once, an opt-out stays quiet', async () => {
+  const sdb = openDb(':memory:');
+  const syncApp = await buildSync(sdb, loadSyncConfig({ INTERNAL_TOKEN: 'tok' } as NodeJS.ProcessEnv));
+  await syncApp.listen({ port: 0, host: '127.0.0.1' });
+  const syncUrl = `http://127.0.0.1:${(syncApp.server.address() as AddressInfo).port}`;
+  const c = new TrackSyncClient(`${syncUrl}/api`);
+  const made = await c.create('gus', 'hunter22') as { credential: string };
+  c.auth = { username: 'gus', credential: made.credential };
+  const headers = { Authorization: authHeader({ username: 'gus', credential: made.credential }), 'content-type': 'application/json' };
+  // The reading list already existed before notifications became the default; ntfy is set up too.
+  await c.syncReadingList({ last_sync: 0, paths: { 'https://archiveofourown.org/works/601': 1, 'https://archiveofourown.org/works/602': 1 } });
+  const ntfySent: { topic: string; title: string }[] = [];
+  const ntfyFetch = (async (_u: string, init: RequestInit) => { ntfySent.push(JSON.parse(init.body as string)); return new Response('{}'); }) as unknown as typeof fetch;
+  const put = await fetch(`${syncUrl}/api/v2/ntfy`, { method: 'PUT', headers, body: JSON.stringify({ url: 'https://ntfy.example.com', topic: 'gus' }) });
+  assert.equal(put.status, 200);
+
+  const state = { chapters: 3 };
+  const ao3 = fakeAo3(state);
+  const cfg = fastCfg({ TRACKSYNC_URL: syncUrl, INTERNAL_TOKEN: 'tok' });
+  const app = await buildApp(cfg, ao3.fetch, undefined, { ntfyFetch });
+
+  const first = await app.watcher.runOnce();
+  assert.equal(first?.error, undefined);
+  assert.equal(first?.works, 2, 'both reading-list works are watched without any per-work switch');
+  assert.equal(first?.notified, 0, 'backfill is a silent baseline');
+  assert.equal(ntfySent.length, 0);
+  assert.equal((await app.watcher.runOnce())?.notified, 0, 'still nothing without an update');
+
+  state.chapters = 4;
+  Object.assign(cfg.schedule, { activeMs: 1, midMs: 1, dormantMs: 1, doneMs: 1 }); // due again
+  const second = await app.watcher.runOnce();
+  assert.equal(second?.notified, 2, 'one notification per work for the update');
+  assert.deepEqual(ntfySent.map((m) => m.title).sort(), ['Updated: Work 601', 'Updated: Work 602']);
+  assert.equal((await app.watcher.runOnce())?.notified, 0, 'the same update is not announced twice');
+
+  // Opt out of 602 over HTTP; the next update is announced for 601 only.
+  assert.equal((await fetch(`${syncUrl}/api/v2/work-prefs`, { method: 'POST', headers, body: JSON.stringify({ ids: [602], notify: false }) })).status, 200);
+  state.chapters = 5;
+  const third = await app.watcher.runOnce();
+  assert.equal(third?.notified, 1);
+  assert.deepEqual(ntfySent.slice(2).map((m) => m.title), ['Updated: Work 601']);
+
+  await app.close();
+  await syncApp.close();
 });

@@ -7,7 +7,7 @@ You'll run two small servers in Docker on one machine. Your devices then sync th
 | Piece | Runs on | What it does | Address you'll use |
 | --- | --- | --- | --- |
 | TrackSync | Docker | Your account, sync between devices, web dashboard | `http://localhost:8080` at home, `https://sync.yourdomain.com` remotely |
-| Tracker | Docker | The only thing that talks to AO3 in the background; paces requests and caches work info | `http://localhost:8081`, `https://tracker.yourdomain.com` |
+| Tracker | Docker | The only thing that talks to AO3 in the background; paces requests and caches work info | `http://localhost:8080` (the same address as the sync server), `https://tracker.yourdomain.com` |
 | Archive Track Reader | Your Windows PC | The reading app (MSI installer) | — |
 | Browser extension | Chrome, Edge or Firefox | Same tracking inside your normal browser | — |
 
@@ -38,7 +38,7 @@ One command starts both containers once a `.env` file exists. Do this on the mac
 3. Create your settings file by copying the template:
    - Windows: `copy .env.example .env`
    - Mac/Linux: `cp .env.example .env`
-4. Generate a random secret for `INTERNAL_TOKEN`. In PowerShell 7 run `[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`; on Mac/Linux run `openssl rand -hex 32`. Paste the result into `.env` after `INTERNAL_TOKEN=`.
+4. (Optional) `INTERNAL_TOKEN` is no longer needed: the single container secures itself. Set `TZ` so scheduled backups run at your local time. Old instruction, safe to skip: In PowerShell 7 run `[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`; on Mac/Linux run `openssl rand -hex 32`. Paste the result into `.env` after `INTERNAL_TOKEN=`.
 5. Let Docker download the ready-made images. The repository is private, so its images are too, and Docker needs to sign in to GitHub's image registry once:
    - On GitHub: your picture → *Settings* → *Developer settings* → *Personal access tokens* → **Tokens (classic)** → *Generate new token (classic)*. Tick only **read:packages** and choose an expiry. (GitHub's image registry doesn't accept fine-grained tokens.)
    - Run `docker login ghcr.io -u mbols2510` and paste that token as the password. Docker remembers it.
@@ -47,7 +47,7 @@ One command starts both containers once a `.env` file exists. Do this on the mac
 7. Check both show `healthy`: `docker compose ps`.
 8. Open **http://localhost:8080**, click *Create account*, and pick a username and password. This is your new account; it doesn't need to match your old one.
 
-The tracker's status page is **http://localhost:8081/api/status**. It shows how many works are cached and whether AO3 has asked it to pause.
+The dashboard's *Overview* shows how many works are cached, when the tracker last finished a pass and whether AO3 has asked it to pause (raw data: `/api/status`). **Backups:** mount a folder at `/backups` (`BACKUP_DIR_HOST` in `.env`, ideally on another disk) and set schedule and retention under *Backups* in the dashboard. Restoring one restarts the container for a few seconds.
 
 The defaults in `.env` are safe to leave alone. The ones worth knowing:
 
@@ -62,7 +62,7 @@ The defaults in `.env` are safe to leave alone. The ones worth knowing:
 
 **Reader updates.** The desktop reader asks your tracker whether a new version exists, and the tracker asks GitHub. While the repository is private, the tracker needs a read-only token: on GitHub, *Settings* → *Developer settings* → *Personal access tokens* → *Fine-grained tokens* → *Generate new token*, choose **Only select repositories** → this repository, and under *Repository permissions* set **Contents: Read-only**. Paste it into `.env` after `GITHUB_TOKEN=`. The reader then checks shortly after it starts (and via *Settings → Check for updates*), and offers *Install now*, *Later* or *Skip this version*.
 
-After editing `.env`, apply it with `docker compose up -d`. If something doesn't start, `docker compose logs tracksync` or `docker compose logs tracker` shows why.
+After editing `.env`, apply it with `docker compose up -d`. If something doesn't start, `docker compose logs ao3track` shows why.
 
 ## Part 2: Bring your data over
 
@@ -83,8 +83,8 @@ The stat cards at the top then show your totals. Your other devices receive the 
 
 From a terminal, the same imports work with the admin tool:
 
-- `docker compose exec tracksync node cli.js migrate <new-user> <old-user> <old-password>`
-- `docker compose cp Ao3TrackSQLite.db3 tracksync:/tmp/old.db3`, then `docker compose exec tracksync node cli.js import-legacy-db <new-user> /tmp/old.db3`
+- `docker compose exec ao3track node cli.js migrate <new-user> <old-user> <old-password>`
+- `docker compose cp Ao3TrackSQLite.db3 tracksync:/tmp/old.db3`, then `docker compose exec ao3track node cli.js import-legacy-db <new-user> /tmp/old.db3`
 
 ## Part 3: Install the Track Reader
 
@@ -93,7 +93,7 @@ The MSI installs the new reader for all users, with Start Menu and desktop short
 1. Double-click `ArchiveTrackReader-2.2.2-x64.msi`. The installer isn't code-signed, so Windows shows *Windows protected your PC*: click *More info*, then *Run anyway*. Approve the admin prompt.
 2. Launch *Archive Track Reader*. The Settings pane opens on first run.
 3. Under **Sync**, enter `http://localhost:8080` plus the account from Part 1, and click *Sign in*. Your migrated reading list fills the sidebar within a few seconds.
-4. Under **Tracker service**, enter `http://localhost:8081` and click *Test*. Leave *API key* empty for now; you'll fill it in Part 5.
+4. Under **Tracker service**, enter `http://localhost:8080` (the same address as the sync server) and click *Test*. Leave *API key* empty for now; you'll fill it in Part 5.
 5. Sign in to AO3 inside the reader (the normal AO3 login link) if you read works restricted to logged-in users.
 
 If the servers run on a different machine at home, use that machine's address instead of `localhost`, and set `BIND_ADDRESS=0.0.0.0` in its `.env`.
@@ -202,17 +202,17 @@ Your AO3 request budget is unaffected: the tracker still runs at home and uses y
 
 ## Part 6: Backups, updates and troubleshooting
 
-All your sync data is one SQLite file in the `tracksync-data` Docker volume; back that up and you can rebuild everything else. The tracker's cache can always be refetched, so it needs no backup.
+Scheduled backups (dashboard → *Backups*) cover this for you: the sync database is the irreplaceable part, the tracker's cache can always be refetched. Copy the `/backups` folder somewhere safe too.
 
 **Backups.** Pick one:
 
-- Quick, per account: the dashboard's *Download backup* button, or `docker compose exec tracksync node cli.js export <user> > backup.json`. Restore with *Restore from backup* in the dashboard; it merges and never deletes.
+- Quick, per account: the dashboard's *Download backup* button, or `docker compose exec ao3track node cli.js export <user> > backup.json`. Restore with *Restore from backup* in the dashboard; it merges and never deletes.
 - Whole server: stop TrackSync briefly so the database file is consistent, then archive the volume:
 
 ```
-docker compose stop tracksync
-docker run --rm -v ao3track_tracksync-data:/data -v "${PWD}:/backup" alpine tar czf /backup/tracksync-backup.tgz -C /data .
-docker compose start tracksync
+docker compose stop ao3track
+docker run --rm -v ao3track_data:/data -v "${PWD}:/backup" alpine tar czf /backup/tracksync-backup.tgz -C /data .
+docker compose start ao3track
 ```
 
 **Updating.** With `AO3TRACK_VERSION=latest` (the default), run `docker compose pull` and then `docker compose up -d`, adding the same `-f` overlay files you normally use. Data volumes are untouched. If you build from source, update the folder (`git pull`) and re-run your `--build` command instead. For the reader, accept the update prompt, or run the newer MSI yourself; it replaces the old version in place.
@@ -221,9 +221,9 @@ docker compose start tracksync
 
 | Task | Command |
 | --- | --- |
-| List accounts | `docker compose exec tracksync node cli.js users` |
-| Reset a forgotten password (signs out all devices) | `docker compose exec tracksync node cli.js reset-password <user> <new-password>` |
-| Create an account while registration is off | `docker compose exec tracksync node cli.js create-user <user> <password>` |
+| List accounts | `docker compose exec ao3track node cli.js users` |
+| Reset a forgotten password (signs out all devices) | `docker compose exec ao3track node cli.js reset-password <user> <new-password>` |
+| Create an account while registration is off | `docker compose exec ao3track node cli.js create-user <user> <password>` |
 | Check the tracker and AO3 pause state | open `/api/status` on the tracker, with your API key if set |
 
 **Troubleshooting**

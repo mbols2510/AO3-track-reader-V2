@@ -2,6 +2,7 @@ import { Ao3Client, Ao3RateLimiter, RateLimitedError, type Priority, type WorkMe
 import { lookupWorks, parseSeriesPage, WORKS_PER_SEARCH } from '@ao3track/core/parse';
 import type { MetaCache } from './cache.ts';
 import type { Config } from './config.ts';
+import { Ao3Session } from './session.ts';
 
 /**
  * Collects work ids that need fetching and resolves them in batches of 20
@@ -10,6 +11,7 @@ import type { Config } from './config.ts';
 export class Gateway {
   readonly limiter: Ao3RateLimiter;
   readonly client: Ao3Client;
+  readonly session: Ao3Session;
   private pending = new Map<number, Priority>();
   private waiters = new Map<number, Array<() => void>>();
   private draining = false;
@@ -20,21 +22,26 @@ export class Gateway {
     this.limiter = new Ao3RateLimiter(config.limiter);
     // A restart must not wipe a rate-limit penalty: remember it, and put it back on boot.
     try {
-      const saved = JSON.parse(cache.getKv('limiter') ?? 'null') as { pausedUntil?: number; consecutiveRateLimits?: number } | null;
+      const saved = JSON.parse(cache.getKv('limiter') ?? 'null') as { pausedUntil?: number; consecutiveRateLimits?: number; rateFactor?: number; lastRateLimitedAt?: number } | null;
       if (saved) this.limiter.restore(saved);
     } catch { /* unreadable state is as good as none */ }
     let lastSaved = '';
     this.limiter.onStatus((s) => {
-      const state = JSON.stringify({ pausedUntil: s.pausedUntil, consecutiveRateLimits: s.consecutiveRateLimits });
+      const state = JSON.stringify({ pausedUntil: s.pausedUntil, consecutiveRateLimits: s.consecutiveRateLimits, rateFactor: s.rateFactor, lastRateLimitedAt: s.lastRateLimitedAt });
       if (state === lastSaved) return;
       lastSaved = state;
       try { cache.setKv('limiter', state); } catch { /* cache closed */ }
     });
+    this.session = new Ao3Session(cache, config.ao3Cookie);
     this.client = new Ao3Client({
       limiter: this.limiter,
       fetch: fetchImpl,
       userAgent: config.userAgent,
-      headers: config.ao3Cookie ? { Cookie: config.ao3Cookie } : {},
+      headers: () => this.session.headers(),   // evaluated per request: a cookie saved through the API applies at once
+      onSessionExpired: () => this.session.markExpired(),
+      // Background work that hits a 429 is rescheduled later by the scheduler instead of probing again;
+      // only a user waiting (high priority) retries after the pause.
+      backgroundRetries: 0,
       origin: config.ao3Origin,
     });
   }
@@ -58,13 +65,20 @@ export class Gateway {
     if (stale.length) await this.request(stale, priority);
   }
 
-  /** The "Download → HTML" file AO3 serves for a work, fetched through the shared limiter at the lowest priority. */
-  downloadHtml(workid: number): Promise<string> {
-    return this.client.getHtml(`/downloads/${workid}/work.html`, 'idle');
+  /** The "Download → HTML" file AO3 serves for a work, fetched through the shared limiter (lowest priority unless a person asked for it). */
+  downloadHtml(workid: number, priority: Priority = 'idle'): Promise<string> {
+    // A person waiting for a save gets the rate-limit error right away instead of a request that hangs through the pause.
+    return this.client.getHtml(`/downloads/${workid}/work.html`, priority, priority === 'high' ? { retries: 0 } : {});
   }
+
+  /** Until when AO3 requests are paused (rate limit), or null. */
+  pausedUntil(): number | null { return this.limiter.status().pausedUntil; }
 
   /** Queue ids for fetching; resolves when they've been attempted. */
   request(ids: number[], priority: Priority = 'low'): Promise<void> {
+    // While AO3 has us paused, background work is not queued at all (it would only fire the moment the pause ends,
+    // as a burst that tends to trip the limit again). The scheduler asks again later.
+    if (priority !== 'high' && this.pausedUntil()) return Promise.resolve();
     const promises: Promise<void>[] = [];
     for (const id of ids) {
       const cur = this.pending.get(id);
@@ -106,11 +120,7 @@ export class Gateway {
           this.lastError = null;
         } catch (e) {
           this.lastError = (e as Error).message;
-          if (e instanceof RateLimitedError) {
-            // Put them back; the limiter is paused and will pace the retry.
-            for (const [id, p] of batch) if (!this.pending.has(id)) this.pending.set(id, p);
-            continue;
-          }
+          // On a rate limit the works stay as they were (still due); the caller or the scheduler asks again after the pause.
         }
         for (const id of ids) this.settle(id);
       }
@@ -149,6 +159,7 @@ export class Gateway {
   async series(id: number, priority: Priority = 'low', maxAgeMs = this.config.cacheTtlMs, cacheOnly = false): Promise<SeriesMeta | null> {
     const c = this.cache.getSeries(id);
     if (cacheOnly || (c && this.isFresh(c.fetchedAt, maxAgeMs))) return c?.meta ?? null;
+    if (priority !== 'high' && this.pausedUntil()) return c?.meta ?? null;
     try {
       const html = await this.client.getHtml(`/series/${id}`, priority);
       const { series, works } = parseSeriesPage(html, id);

@@ -31,6 +31,10 @@ function toast(text: string) {
     },
     setCurrentLocation: () => {},
     onJumpRequest: (fn) => jumpListeners.push(fn),
+    library: {
+      enabled: () => send<boolean>({ type: 'LIBRARY_ENABLED' }),
+      save: (workid, category) => send({ type: 'LIBRARY_SAVE', workid, category }),
+    },
   };
   const api = run(bridge);
 

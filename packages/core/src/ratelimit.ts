@@ -7,15 +7,16 @@
  * until it clears. So this scheduler:
  *
  *   - runs requests one at a time (no parallel bursts),
- *   - uses a token bucket (default: burst of 2, then one request per 12s = 5/min),
+ *   - uses a token bucket (default: burst of 2, then one request per 18s = 3.3/min),
  *   - enforces a minimum gap between request starts,
  *   - on 429 / "Retry later" pauses the whole queue for at least 5 minutes
  *     (longer if AO3's Retry-After says so), doubling on repeats up to 1 hour,
  *   - lets user-initiated work jump ahead of background refreshes, and background
  *     refreshes ahead of "idle" work (bulk downloads),
  *   - adds a little random jitter to the spacing so requests don't look metronomic,
- *   - after a pause, ramps back up slowly (half speed for a while) instead of
- *     immediately resuming at full speed and tripping the limit again.
+ *   - AIMD: every 429 halves the sustained rate (x0.5, never below 1/8); after each clean
+ *     10 minutes (counted from the end of the pause) the rate recovers by 10%, never above
+ *     the configured rate. So a limit we trip once is approached more gently afterwards.
  */
 
 export type Priority = 'high' | 'low' | 'idle';
@@ -34,8 +35,18 @@ export interface RateLimiterOptions {
   maxQueue: number;
   /** Random extra spacing, as a fraction of the interval (0.25 = up to +25%). */
   jitter: number;
-  /** After a rate-limit pause, run at half speed for this long. */
+  /** Kept for compatibility; the AIMD factor replaces the old fixed "half speed" window. */
   slowStartMs: number;
+  /** AIMD: the sustained rate is multiplied by this after every 429 (0.5 = halve). */
+  decreaseFactor: number;
+  /** AIMD: the rate never drops below this fraction of the configured rate. */
+  minRateFactor: number;
+  /** AIMD: after each clean window the rate grows by this fraction (0.1 = +10%). */
+  recoveryStep: number;
+  /** AIMD: length of one clean window. */
+  recoveryWindowMs: number;
+  /** A Retry-After longer than maxPauseMs is still honoured, up to this. */
+  maxRetryAfterMs: number;
   /** Random source (testing). */
   random: () => number;
   now: () => number;
@@ -44,13 +55,18 @@ export interface RateLimiterOptions {
 
 export const defaultLimiterOptions = (): RateLimiterOptions => ({
   burst: 2,
-  refillMs: 12_000,
-  minIntervalMs: 2_000,
+  refillMs: 18_000,
+  minIntervalMs: 4_000,
   defaultPauseMs: 5 * 60_000,
   maxPauseMs: 60 * 60_000,
   maxQueue: 5_000,
   jitter: 0.25,
-  slowStartMs: 10 * 60_000,
+  slowStartMs: 0,
+  decreaseFactor: 0.5,
+  minRateFactor: 0.125,
+  recoveryStep: 0.1,
+  recoveryWindowMs: 10 * 60_000,
+  maxRetryAfterMs: 6 * 3600_000,
   random: () => Math.random(),
   now: () => Date.now(),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -82,8 +98,15 @@ export interface LimiterStatus {
   queuedHigh: number;
   queuedLow: number;
   queuedIdle: number;
-  /** Set while the limiter is running at half speed after a pause. */
+  /** Set while the AIMD factor is below 1 (the earliest time the next recovery step can happen). */
   slowUntil: number | null;
+  /** Current share of the configured rate (1 = full speed, 0.5 after one 429). */
+  rateFactor: number;
+  /** Current effective sustained spacing between requests, in ms (refillMs / rateFactor). */
+  effectiveRefillMs: number;
+  lastRateLimitedAt: number | null;
+  requestsLastMinute: number;
+  requestsLast10Minutes: number;
   tokens: number;
   consecutiveRateLimits: number;
   totalRequests: number;
@@ -100,7 +123,10 @@ export class Ao3RateLimiter {
   private high: Job[] = [];
   private low: Job[] = [];
   private idle: Job[] = [];
-  private slowUntil = 0;
+  private factor = 1;
+  private factorSince = 0;
+  private lastRateLimitedAt = 0;
+  private starts: number[] = [];
   private nextGap: number | null = null;
   private running = false;
   private totalRequests = 0;
@@ -118,15 +144,40 @@ export class Ao3RateLimiter {
     return () => this.listeners.delete(fn);
   }
 
+  /** AIMD recovery: +recoveryStep per clean window, counted from the end of the last pause. */
+  private adapt() {
+    if (this.factor >= 1) return;
+    const now = this.opts.now();
+    const from = Math.max(this.factorSince, this.pausedUntil);
+    const steps = Math.floor((now - from) / this.opts.recoveryWindowMs);
+    if (steps <= 0) return;
+    this.factor = Math.min(1, this.factor * (1 + this.opts.recoveryStep) ** steps);
+    this.factorSince = from + steps * this.opts.recoveryWindowMs;
+    if (this.factor > 0.999) { this.factor = 1; this.factorSince = 0; }
+  }
+
+  private recent(windowMs: number) {
+    const now = this.opts.now();
+    while (this.starts.length && this.starts[0]! < now - 10 * 60_000) this.starts.shift();
+    return this.starts.filter((t) => t >= now - windowMs).length;
+  }
+
   status(): LimiterStatus {
+    this.adapt();
     this.refill();
     const now = this.opts.now();
+    const slowUntil = this.factor < 1 ? Math.max(this.factorSince, this.pausedUntil) + this.opts.recoveryWindowMs : 0;
     return {
       pausedUntil: this.pausedUntil > now ? this.pausedUntil : null,
       queuedHigh: this.high.length,
       queuedLow: this.low.length,
       queuedIdle: this.idle.length,
-      slowUntil: this.slowUntil > now ? this.slowUntil : null,
+      slowUntil: slowUntil > now ? slowUntil : null,
+      rateFactor: Math.round(this.factor * 1000) / 1000,
+      effectiveRefillMs: Math.round(this.opts.refillMs / this.factor),
+      lastRateLimitedAt: this.lastRateLimitedAt || null,
+      requestsLastMinute: this.recent(60_000),
+      requestsLast10Minutes: this.recent(10 * 60_000),
       tokens: Math.floor(this.tokens),
       consecutiveRateLimits: this.consecutive429,
       totalRequests: this.totalRequests,
@@ -163,22 +214,33 @@ export class Ao3RateLimiter {
     const backoff = Math.min(this.opts.defaultPauseMs * 2 ** (this.consecutive429 - 1), this.opts.maxPauseMs);
     // AO3 often says "retry in 60s", but going back that soon tends to trip the limit again:
     // wait at least the backoff (5 min, doubling), or longer if Retry-After asks for more.
-    const wait = retryAfterMs != null && retryAfterMs > 0 ? Math.max(retryAfterMs + 5_000, backoff) : backoff;
-    this.pausedUntil = Math.max(this.pausedUntil, this.opts.now() + Math.min(wait, this.opts.maxPauseMs));
-    this.slowUntil = this.pausedUntil + this.opts.slowStartMs;
+    const honoured = retryAfterMs != null && retryAfterMs > 0;
+    const wait = honoured ? Math.max(retryAfterMs + 5_000, backoff) : backoff;
+    // A Retry-After beyond our own cap is still obeyed (within reason); our own backoff never exceeds the cap.
+    const cap = honoured && retryAfterMs + 5_000 > this.opts.maxPauseMs ? this.opts.maxRetryAfterMs : this.opts.maxPauseMs;
+    const now = this.opts.now();
+    this.adapt();
+    this.pausedUntil = Math.max(this.pausedUntil, now + Math.min(wait, cap));
+    this.lastRateLimitedAt = now;
+    this.factor = Math.max(this.opts.minRateFactor, this.factor * this.opts.decreaseFactor);
+    this.factorSince = this.pausedUntil;
     this.tokens = 0;
     this.emit();
     return this.pausedUntil;
   }
 
   /** Re-apply a pause remembered from before a restart, so a restart can't skip the penalty box. */
-  restore(state: { pausedUntil?: number | null; consecutiveRateLimits?: number | null }) {
+  restore(state: { pausedUntil?: number | null; consecutiveRateLimits?: number | null; rateFactor?: number | null; lastRateLimitedAt?: number | null }) {
     const now = this.opts.now();
     if (state.pausedUntil && state.pausedUntil > now) {
-      this.pausedUntil = Math.min(state.pausedUntil, now + this.opts.maxPauseMs);
-      this.slowUntil = this.pausedUntil + this.opts.slowStartMs;
+      this.pausedUntil = Math.min(state.pausedUntil, now + Math.max(this.opts.maxPauseMs, this.opts.maxRetryAfterMs));
       this.tokens = 0;
     }
+    if (state.rateFactor && state.rateFactor > 0 && state.rateFactor < 1) {
+      this.factor = Math.max(this.opts.minRateFactor, state.rateFactor);
+      this.factorSince = Math.max(state.lastRateLimitedAt ?? now, this.pausedUntil);
+    }
+    if (state.lastRateLimitedAt) this.lastRateLimitedAt = state.lastRateLimitedAt;
     if (state.consecutiveRateLimits) this.consecutive429 = state.consecutiveRateLimits;
     this.emit();
   }
@@ -207,7 +269,7 @@ export class Ao3RateLimiter {
 
   private refill() {
     const now = this.opts.now();
-    const gained = (now - this.lastRefill) / this.opts.refillMs;
+    const gained = (now - this.lastRefill) / (this.opts.refillMs / this.factor);
     if (gained > 0) {
       this.tokens = Math.min(this.opts.burst, this.tokens + gained);
       this.lastRefill = now;
@@ -224,6 +286,7 @@ export class Ao3RateLimiter {
         await this.waitForSlot();
         this.tokens -= 1;
         this.lastStart = this.opts.now();
+        this.starts.push(this.lastStart);
         this.totalRequests++;
         this.emit();
         try {
@@ -245,8 +308,9 @@ export class Ao3RateLimiter {
         await this.opts.sleep(Math.min(this.pausedUntil - now, 60_000));
         continue;
       }
-      // Half speed while recovering from a rate limit; a little jitter always.
-      const slow = this.slowUntil > now ? 2 : 1;
+      // Slower while the AIMD factor is below 1; a little jitter always.
+      this.adapt();
+      const slow = 1 / this.factor;
       if (this.nextGap === null) this.nextGap = this.opts.minIntervalMs * slow * (1 + this.opts.random() * this.opts.jitter);
       const gap = this.lastStart + this.nextGap - now;
       if (gap > 0) {

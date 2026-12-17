@@ -13,6 +13,10 @@ export type Msg =
   | { type: 'DO_SYNC' }
   | { type: 'LOGIN'; server: string; username: string; password: string; create?: boolean; email?: string }
   | { type: 'LOGOUT' }
-  | { type: 'REMOVE_FILTER'; filter: string };
+  | { type: 'REMOVE_FILTER'; filter: string }
+  | { type: 'TRACKER_GET' }
+  | { type: 'TRACKER_SET'; url: string; key: string }
+  | { type: 'LIBRARY_ENABLED' }
+  | { type: 'LIBRARY_SAVE'; workid: number; category: 'regular' | 'adult' };
 
 export const send = <T = unknown>(m: Msg): Promise<T> => chrome.runtime.sendMessage(m) as Promise<T>;

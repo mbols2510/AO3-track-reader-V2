@@ -1,6 +1,6 @@
 {
   "name": "@ao3track/core",
-  "version": "2.6.7",
+  "version": "2.6.8",
   "private": true,
   "type": "module",
   "exports": {

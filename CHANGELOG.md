@@ -1,9 +1,14 @@
 # Changelog
 
+## 2.6.8 — 2026-12-18
+
+### Fixes
+- **The monthly scan of tracked works is capped per day** (see 2.6.7). Without a cap, the first pass over thousands of never-seen works would have run for about 12 hours straight.
+
 ## 2.6.7 — 2026-12-18
 
 ### New
-- **Tracked works are scanned once a month.** Works you have a reading position in but that are in no reading list were never checked at all. They now get a check every 30 days (`SCHEDULE_TRACKED_DAYS`), oldest first, 5 at a time, and only when nothing else is due, so they never get in the way of the reading list. Lost works are looked at again after 30 days as before.
+- **Tracked works are scanned once a month.** Works you have a reading position in but that are in no reading list were never checked at all. They now get a check every 30 days (`SCHEDULE_TRACKED_DAYS`), oldest first, 5 at a time, and only when nothing else is due, so they never get in the way of the reading list. A daily cap (about 1.5× the monthly share, at least 50 works a day) spreads the first pass over thousands of never-seen works across weeks. Lost works are looked at again after 30 days as before.
 - **Lost works have their own filter** in the dashboard (*Lost on AO3*, shown with a count and highlighted when there are any) and in the reader (*Lost*). Every dashboard filter now shows how many works it holds, and *Reading* is renamed *Tracked works*.
 - **Series in *Other saved pages* show their name** instead of "Series 123456", taken from the tracker's cache.
 

@@ -269,8 +269,16 @@ export class Scheduler {
       if (!plan.items.length) {
         this.finishPass();
         // Nothing else is due: a few tracked-only works (a reading position, no reading list), the oldest first.
-        if (plan.tracked.length) {
-          const batch = plan.tracked.slice(0, TRACKED_SLICE_REQUESTS).map((i) => i.id);
+        // A daily cap spreads even a first pass over thousands of never-seen works across weeks.
+        const days = Math.max(1, this.config.schedule.trackedMs / 86400_000);
+        const cap = Math.max(50, Math.ceil(((targets.tracked?.length ?? 0) / days) * 1.5));
+        const dayKey = new Date(this.now()).toISOString().slice(0, 10);
+        const [kd, kn] = (this.cache.getKv('trackedToday') ?? '').split(':');
+        const usedToday = kd === dayKey ? Number(kn) || 0 : 0;
+        const room = Math.max(0, cap - usedToday);
+        if (plan.tracked.length && room > 0) {
+          const batch = plan.tracked.slice(0, Math.min(TRACKED_SLICE_REQUESTS, room)).map((i) => i.id);
+          this.cache.setKv('trackedToday', `${dayKey}:${usedToday + batch.length}`);
           await this.gw.request(batch, 'low');
           const now = this.cache.getWorks(batch);
           for (const id of batch) {
@@ -278,7 +286,7 @@ export class Scheduler {
             if (r && r.fetchedAt >= startedAt) result.works++;
             else this.skipUntil.set(`work:${id}`, this.now() + 30 * 60_000);
           }
-          result.stoppedBy = this.gw.pausedUntil() ? 'paused' : plan.tracked.length > batch.length ? 'budget' : 'done';
+          result.stoppedBy = this.gw.pausedUntil() ? 'paused' : plan.tracked.length > batch.length && room > batch.length ? 'budget' : 'done';
           account();
         }
         return result;

@@ -15,8 +15,27 @@ export interface Ao3ClientOptions {
   backgroundRetries?: number;
   /** Called when a request that carried a Cookie header was bounced to AO3's login page (the session expired). */
   onSessionExpired?: () => void;
+  /** Called with what AO3 actually answered whenever it rate limits us (for diagnostics; never contains cookie values). */
+  onRateLimited?: (info: RateLimitInfo) => void;
   /** Override the AO3 origin (testing only). */
   origin?: string;
+}
+
+export interface RateLimitInfo {
+  at: string;
+  /** Path and query that was refused (no host). */
+  url: string;
+  status: number;
+  retryAfter: string | null;
+  server: string | null;
+  cfRay: string | null;
+  cfMitigated: string | null;
+  contentType: string | null;
+  /** True when the request carried an AO3 login cookie (the cookie itself is never recorded). */
+  sentCookie: boolean;
+  userAgent: string;
+  /** First words of the page AO3 sent back. */
+  body: string;
 }
 
 export class Ao3HttpError extends Error {
@@ -45,6 +64,7 @@ export class Ao3Client {
   private readonly headers: Record<string, string> | (() => Record<string, string>);
   private readonly bgRetries: number;
   private readonly onSessionExpired?: () => void;
+  private readonly onRateLimited?: (info: RateLimitInfo) => void;
   private inflight = new Map<string, Promise<string>>();
   private readonly origin: string;
 
@@ -56,6 +76,7 @@ export class Ao3Client {
     this.headers = opts.headers ?? {};
     this.bgRetries = opts.backgroundRetries ?? this.maxRetries;
     this.onSessionExpired = opts.onSessionExpired;
+    this.onRateLimited = opts.onRateLimited;
     this.origin = opts.origin ?? AO3_ORIGIN;
   }
 
@@ -98,6 +119,14 @@ export class Ao3Client {
       throw new Ao3HttpError(401, url);
     }
     if (looksRateLimited(res.status, body)) {
+      try {
+        const h = (n: string) => res.headers.get(n);
+        this.onRateLimited?.({
+          at: new Date().toISOString(), url: url.replace(/^https?:\/\/[^/]+/, ''), status: res.status,
+          retryAfter: h('retry-after'), server: h('server'), cfRay: h('cf-ray'), cfMitigated: h('cf-mitigated'), contentType: h('content-type'),
+          sentCookie: !!extra.Cookie, userAgent: this.ua, body: body.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200),
+        });
+      } catch { /* diagnostics must never break a request */ }
       const until = this.limiter.reportRateLimited(parseRetryAfter(res.headers.get('retry-after')));
       throw new RateLimitedError(until);
     }

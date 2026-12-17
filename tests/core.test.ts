@@ -332,3 +332,20 @@ test('lookupWorks reports a work whose page is 404 as gone, not merely missing',
   assert.deepEqual(gone, [2]);
   assert.deepEqual(missing, [3]);
 });
+
+test('a 429 reports what AO3 answered (url, headers, page text, whether a cookie was sent) but never the cookie', async () => {
+  const seen: unknown[] = [];
+  const client = new Ao3Client({
+    limiter: new Ao3RateLimiter({ sleep: async () => {}, minIntervalMs: 0, refillMs: 1 }),
+    headers: () => ({ Cookie: '_otwarchive_session=SECRET' }),
+    backgroundRetries: 0,
+    onRateLimited: (i) => seen.push(i),
+    fetch: async () => new Response('<html><body><h1>Too many requests</h1></body></html>', { status: 429, headers: { server: 'cloudflare', 'cf-ray': 'abc-BRU', 'content-type': 'text/html' } }),
+  });
+  await assert.rejects(client.getHtml('/works/5?view_adult=true', 'low'), /rate limit/i);
+  assert.equal(seen.length, 1);
+  const i = seen[0] as Record<string, unknown>;
+  assert.equal(i.url, '/works/5?view_adult=true'); assert.equal(i.status, 429); assert.equal(i.sentCookie, true);
+  assert.equal(i.server, 'cloudflare'); assert.equal(i.cfRay, 'abc-BRU'); assert.match(String(i.body), /Too many requests/);
+  assert.equal(JSON.stringify(i).includes('SECRET'), false);
+});

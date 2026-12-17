@@ -1,4 +1,4 @@
-import { Ao3Client, Ao3RateLimiter, RateLimitedError, type Priority, type WorkMeta, type SeriesMeta, type FetchLike } from '@ao3track/core';
+import { Ao3Client, Ao3RateLimiter, RateLimitedError, type RateLimitInfo, type Priority, type WorkMeta, type SeriesMeta, type FetchLike } from '@ao3track/core';
 import { lookupWorks, parseSeriesPage, WORKS_PER_SEARCH } from '@ao3track/core/parse';
 import type { MetaCache } from './cache.ts';
 import type { Config } from './config.ts';
@@ -17,6 +17,9 @@ export class Gateway {
   private draining = false;
   private timer: NodeJS.Timeout | null = null;
   lastError: string | null = null;
+  /** What AO3 answered the last time it rate limited us (shown in /api/status and logged). */
+  lastRateLimit: RateLimitInfo | null = null;
+  onRateLimited: ((i: RateLimitInfo) => void) | null = null;
 
   constructor(private cache: MetaCache, private config: Config, fetchImpl?: FetchLike) {
     this.limiter = new Ao3RateLimiter(config.limiter);
@@ -42,6 +45,7 @@ export class Gateway {
       // Background work that hits a 429 is rescheduled later by the scheduler instead of probing again;
       // only a user waiting (high priority) retries after the pause.
       backgroundRetries: 0,
+      onRateLimited: (i) => { this.lastRateLimit = i; this.onRateLimited?.(i); },
       origin: config.ao3Origin,
     });
   }

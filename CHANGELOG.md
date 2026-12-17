@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.4 — 2026-12-17
+
+### New
+- **When AO3 refuses a request, the tracker now records exactly what it was**: the page asked for, AO3's status and headers (Retry-After, server, Cloudflare ray and mitigation), the first words of its reply and whether your login cookie was sent (never the cookie itself). It is logged as `AO3 refused a request` and shown as `lastRateLimit` in `/api/status`.
+
 ## 2.6.3 — 2026-12-17
 
 ### Fixes

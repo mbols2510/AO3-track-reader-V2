@@ -46,6 +46,7 @@ export async function mountTracker(app: FastifyInstance, config: Config, fetchIm
   // New data in the cache: let the watcher notify / download without waiting for its own timer (no AO3 requests of its own).
   scheduler.onFetched = () => { if (watcher.enabled && config.watchIntervalMs > 0) void watcher.runOnce({ quick: true }).catch(() => {}); };
 
+  gw.onRateLimited = (i) => app.log.warn({ ao3: i }, 'AO3 refused a request');
   let loggedPause = 0;
   gw.limiter.onStatus((s) => {
     if (s.pausedUntil && s.consecutiveRateLimits && s.pausedUntil !== loggedPause) {
@@ -112,6 +113,7 @@ export async function mountTracker(app: FastifyInstance, config: Config, fetchIm
   app.get('/api/status', async () => ({
     limiter: gw.limiter.status(),
     lastError: gw.lastError,
+    lastRateLimit: gw.lastRateLimit,
     cache: cache.stats(),
     watcher: {
       enabled: watcher.enabled && config.watchIntervalMs > 0, running: watcher.running, lastRun: watcher.lastRun, lastResult: watcher.lastResult, intervalMinutes: config.watchIntervalMs / 60_000,

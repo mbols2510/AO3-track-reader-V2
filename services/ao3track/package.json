@@ -1,6 +1,6 @@
 {
   "name": "@ao3track/server",
-  "version": "2.6.10",
+  "version": "2.6.11",
   "private": true,
   "type": "module",
   "description": "Ao3Track in one container: sync API, AO3 tracker gateway, backups and the web dashboard",

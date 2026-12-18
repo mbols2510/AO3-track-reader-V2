@@ -124,7 +124,9 @@ export function confirmDialog({ title, body, confirm = 'Confirm', danger = false
   return new Promise((resolve) => {
     const dlg = $('#dlg');
     const input = typed ? h('input', { id: 'dlg-typed', autocomplete: 'off', spellcheck: false, 'aria-describedby': 'dlg-body' }) : null;
-    const ok = h('button.btn.' + (danger ? 'danger' : 'primary'), { type: 'submit', disabled: !!typed }, confirm);
+    let confirmed = false;
+    // Don't rely on dialog.returnValue: a method=dialog submit can overwrite it with the button's (empty) value.
+    const ok = h('button.btn.' + (danger ? 'danger' : 'primary'), { type: 'submit', value: 'ok', disabled: !!typed, onclick: () => { confirmed = true; } }, confirm);
     const form = h('form', { method: 'dialog', class: 'dlg-form' },
       h('h2', { id: 'dlg-title' }, title),
       h('div', { id: 'dlg-body', class: 'dlg-body' }, body),
@@ -134,10 +136,9 @@ export function confirmDialog({ title, body, confirm = 'Confirm', danger = false
     dlg.setAttribute('aria-labelledby', 'dlg-title');
     dlg.replaceChildren(form);
     dlg.returnValue = '';
-    dlg.addEventListener('close', () => resolve(dlg.returnValue !== 'cancel' && dlg.returnValue !== ''), { once: true });
+    dlg.addEventListener('close', () => resolve(confirmed), { once: true });
     dlg.showModal();
     (input ?? ok).focus();
-    form.addEventListener('submit', () => { dlg.returnValue = 'ok'; });
   });
 }
 

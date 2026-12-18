@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.11 — 2026-12-18
+
+### Fixes
+- **Confirmation dialogs in the dashboard did nothing in Firefox.** Pressing the confirm button (*Forget*, *Delete*, *Restore* and the like) was read as "cancelled" because Firefox clears the dialog's result when a button without a value submits it. This is the real reason *Forget reading position* seemed broken. The dialog now remembers the confirm click itself instead of relying on the browser's result. Tested in Firefox and Chromium.
+
 ## 2.6.10 — 2026-12-18
 
 ### Fixes

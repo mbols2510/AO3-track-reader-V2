@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.10 — 2026-12-18
+
+### Fixes
+- **The dashboard no longer gets stuck on an old version behind Cloudflare (or any CDN).** The dashboard's `.js` and `.css` files were served without cache headers, so Cloudflare kept them for hours and browsers kept running the previous dashboard after an upgrade. This is why the *Forget reading position* fix in 2.6.9 did nothing for some people. The files are now sent with `Cache-Control: no-store`. If you are behind Cloudflare, purge its cache once after updating (*Caching → Configuration → Purge Everything*); after that, upgrades show up right away.
+
 ## 2.6.9 — 2026-12-18
 
 ### Fixes

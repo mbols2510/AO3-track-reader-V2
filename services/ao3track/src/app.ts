@@ -88,7 +88,9 @@ export async function buildServer(env: NodeJS.ProcessEnv = process.env, opts: Se
   app.addHook('onReady', async () => { backups.start(); });
   app.addHook('onClose', async () => { await backups.stop(); });
 
-  if (webRoot) await app.register(fastifyStatic, { root: webRoot, prefix: '/', index: ['index.html'], cacheControl: false, decorateReply: false });
+  if (webRoot) await app.register(fastifyStatic, { root: webRoot, prefix: '/', index: ['index.html'], cacheControl: false, decorateReply: false,
+    // A CDN in front (Cloudflare) caches .js and .css for hours unless told not to, which leaves browsers on an old dashboard after an upgrade.
+    setHeaders: (reply) => { reply.header('Cache-Control', 'no-store'); } });
 
   return {
     app, db, backups, tracker, config,

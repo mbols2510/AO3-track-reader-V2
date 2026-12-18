@@ -25,6 +25,8 @@ test('merged server: sync API, tracker API, dashboard and health check share one
     const page = await app.inject({ url: '/' });
     assert.equal(page.statusCode, 200);
     assert.match(String(page.headers['content-type']), /html/);
+    // Dashboard files must never be cached by a CDN or browser: a stale app.js next to a new server is a broken dashboard.
+    for (const url of ['/', '/app.js', '/lib.js', '/style.css']) assert.equal((await app.inject({ url })).headers['cache-control'], 'no-store', url);
     // A browser preflight to any path is answered once, for extensions.
     const pre = await app.inject({ method: 'OPTIONS', url: '/api/works', headers: { origin: 'chrome-extension://abc', 'access-control-request-method': 'GET' } });
     assert.equal(pre.statusCode, 204);

@@ -93,7 +93,7 @@ test('a position deleted in the dashboard disappears from every device, and come
   const list = (await (await fetch(`${url}/api/v2/works`, { headers: auth })).json()) as { id: number; number: number }[];
   assert.deepEqual(list.map((w) => w.id).sort(), [11, 12]);
   const del = await fetch(`${url}/api/v2/works/delete`, { method: 'POST', headers: auth, body: JSON.stringify({ ids: [11] }) });
-  assert.deepEqual(await del.json(), { deleted: 1 });
+  assert.deepEqual(await del.json(), { deleted: 1, removedFromList: 0 });
 
   await pc.sync(); await laptop.sync();
   assert.equal(pc.getWork(11), undefined, 'forgotten on the PC');

@@ -78,7 +78,7 @@ test('per-work notify / auto-download switches and ntfy settings (dashboard righ
   await c.postValues({ 21: { number: 1, chapterid: 1, location: 0, timestamp: 1_700_000_002_000, seq: 0 } });
   await c.setWorkPrefs([21], { notify: true, download: 'regular' });
   assert.deepEqual(await c.workPrefs(), { 21: { notify: true, download: 'regular' } });
-  assert.deepEqual(await c.deleteWorks([21]), { deleted: 1 });
+  assert.deepEqual(await c.deleteWorks([21]), { deleted: 1, removedFromList: 0 });
   assert.deepEqual(await c.workPrefs(), {});
 
   // Clearing ntfy settings.

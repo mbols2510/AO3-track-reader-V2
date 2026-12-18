@@ -261,7 +261,7 @@ function libraryPage() {
     off: h('button.btn.sm', { type: 'button', onclick: () => setPrefs([...sel], { notify: false }) }, 'Notify off'),
     dl: h('select', { 'aria-label': 'Auto-download selected as EPUB', onchange: (e) => { const v = e.target.value; e.target.value = ''; if (v) setPrefs([...sel], { download: v === 'none' ? null : v }); } },
       h('option', { value: '' }, 'Auto-download…'), h('option', { value: 'regular' }, 'Save to Regular library'), h('option', { value: 'adult' }, 'Save to Adult library'), h('option', { value: 'none' }, 'Don’t download')),
-    del: h('button.btn.sm.quiet-danger', { type: 'button', onclick: () => deleteWorks([...sel].filter((id) => works.get(id)?.pos)) }, 'Forget reading position'),
+    del: h('button.btn.sm.quiet-danger', { type: 'button', onclick: () => deleteWorks([...sel].filter((id) => works.get(id)?.pos || works.get(id)?.listed)) }, 'Forget reading position'),
   };
   const all = h('input', { type: 'checkbox', id: 'lib-all', onchange: (e) => { for (const w of visible().slice(0, view.shown)) e.target.checked ? sel.add(w.id) : sel.delete(w.id); draw(); } });
   const bulkBar = h('div.bulk', { role: 'region', 'aria-label': 'Bulk actions' }, h('label.check', { title: 'Select all shown' }, all, h('span.sr', { style: 'position:absolute;left:-999px' }, 'Select all shown')), count, bulk.on, bulk.off, bulk.dl, bulk.del);
@@ -318,7 +318,7 @@ function libraryPage() {
     const n = sel.size;
     count.textContent = n ? `${plural(n, 'work')} selected` : 'Select works to change them together';
     for (const b of [bulk.on, bulk.off, bulk.dl]) b.disabled = !n;
-    bulk.del.disabled = ![...sel].some((id) => works.get(id)?.pos);
+    bulk.del.disabled = ![...sel].some((id) => works.get(id)?.pos || works.get(id)?.listed);
     all.checked = vis.length > 0 && vis.every((w) => sel.has(w.id));
     all.indeterminate = !all.checked && vis.some((w) => sel.has(w.id));
     if (!l.length) {
@@ -371,13 +371,16 @@ function libraryPage() {
   async function deleteWorks(ids) {
     if (!ids.length) return;
     const name = ids.length === 1 ? `“${works.get(ids[0])?.title ?? `Work ${ids[0]}`}”` : `${ids.length} works`;
-    const ok = await confirmDialog({ title: 'Forget reading position?', confirm: 'Forget position', danger: true,
-      body: [h('p', 'This forgets where you were in ', h('strong', name), ' on every device, the next time each one syncs.'), h('p', 'If you read it again, it’s tracked again. Reading-list entries stay.')] });
+    const listed = ids.filter((id) => works.get(id)?.listed).length;
+    const alsoList = listed ? h('input', { type: 'checkbox', checked: true }) : null;
+    const ok = await confirmDialog({ title: 'Forget reading position?', confirm: 'Forget', danger: true,
+      body: [h('p', 'This forgets where you were in ', h('strong', name), ' on every device, the next time each one syncs. If you read it again, it’s tracked again.'),
+        alsoList ? h('label.check', { style: 'display:flex;gap:.5rem;align-items:center;margin-top:.6rem' }, alsoList, `Also remove ${plural(listed, 'work')} from your reading list`) : h('p', 'Reading-list entries stay.')] });
     if (!ok) return;
     try {
-      const r = await call('POST', '/v2/works/delete', { ids });
+      const r = await call('POST', '/v2/works/delete', { ids, readingList: !!alsoList?.checked });
       ids.forEach((id) => sel.delete(id));
-      toast(`Forgot ${plural(r.deleted, 'position')}.`);
+      toast([r.deleted ? `Forgot ${plural(r.deleted, 'position')}.` : '', r.removedFromList ? `Removed ${plural(r.removedFromList, 'reading-list entry', 'reading-list entries')}.` : ''].filter(Boolean).join(' ') || 'Nothing to forget.');
       await load(true);
       app.me = await call('GET', '/v2/me').catch(() => app.me);
     } catch (err) { toast(err.message, 'bad'); }

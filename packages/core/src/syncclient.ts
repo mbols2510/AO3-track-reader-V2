@@ -108,8 +108,8 @@ export class TrackSyncClient {
   }
 
   /** Forget reading positions on the server (they disappear from every device at its next sync). TrackSync 2.2+ only. */
-  deleteWorks(ids: number[]): Promise<{ deleted: number }> {
-    return this.call<{ deleted: number }>('POST', '/v2/works/delete', { ids });
+  deleteWorks(ids: number[]): Promise<{ deleted: number; removedFromList: number }> {
+    return this.call<{ deleted: number; removedFromList: number }>('POST', '/v2/works/delete', { ids });
   }
 
   syncReadingList(body: ReadingListSync): Promise<ReadingListSync> {

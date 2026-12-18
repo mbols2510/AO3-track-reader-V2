@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.9 — 2026-12-18
+
+### Fixes
+- **"Forget reading position" in the dashboard now does what it looks like it does.** For a work that is also in your reading list, forgetting only the position left the row on screen, so the button seemed broken. The button now also works on works that are only in the reading list, and the confirmation has a checkbox (on by default) to remove the work from your reading list too. Devices drop the entry at their next sync.
+
 ## 2.6.8 — 2026-12-18
 
 ### Fixes

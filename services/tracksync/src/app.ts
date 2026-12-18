@@ -285,7 +285,9 @@ export async function mountTracksync(app: FastifyInstance, db: Db, config: Confi
   app.post('/api/v2/works/delete', { preHandler: requireUser }, async (req, reply) => {
     const ids = (req.body as { ids?: unknown })?.ids;
     if (!Array.isArray(ids) || !ids.length) return reply.code(400).send({ error: 'No works given.' });
-    return { deleted: store.deleteWorks(req.user!.id, ids.slice(0, 5000) as number[]) };
+    const list = ids.slice(0, 5000) as number[];
+    const b = req.body as { readingList?: unknown };
+    return { deleted: store.deleteWorks(req.user!.id, list), removedFromList: b.readingList === true ? store.removeFromReadingList(req.user!.id, list) : 0 };
   });
 
   // ---- per-work notify / auto-download, and ntfy settings -----------------

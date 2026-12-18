@@ -118,6 +118,26 @@ export class SyncStore {
     return n;
   }
 
+  /**
+   * Drop reading-list entries that point at these works (any form of the path: with or without
+   * a chapter, host or query). Devices lose them at their next sync: a path the server no longer
+   * has, but the device still does, is reported back as "deleted elsewhere".
+   */
+  removeFromReadingList(userid: number, ids: number[]): number {
+    const want = new Set(ids.map((raw) => int(raw, -1)).filter((id) => id > 0));
+    if (!want.size) return 0;
+    let n = 0;
+    tx(this.db, () => {
+      const rows = this.s.get("SELECT id, path FROM reading_list WHERE userid = ? AND path <> ''").all(userid) as { id: number; path: string }[];
+      for (const r of rows) {
+        const m = r.path.match(/\/works\/(\d+)(?:[/?#]|$)/);
+        if (!m || !want.has(Number(m[1]))) continue;
+        n += Number(this.s.get('DELETE FROM reading_list WHERE id = ?').run(r.id).changes);
+      }
+    });
+    return n;
+  }
+
   /** Deletions newer than `after`, as { workid: deletedAt }. */
   deletedWorks(userid: number, after = 0): Record<string, number> {
     const rows = this.s.get('SELECT id, timestamp FROM deleted_works WHERE userid = ? AND timestamp > ?').all(userid, after) as { id: number; timestamp: number }[];

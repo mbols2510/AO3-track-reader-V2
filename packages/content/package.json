@@ -1,6 +1,6 @@
 {
   "name": "@ao3track/content",
-  "version": "2.6.8",
+  "version": "2.6.9",
   "private": true,
   "type": "module",
   "description": "Page script injected into archiveofourown.org by the extension and the desktop reader",

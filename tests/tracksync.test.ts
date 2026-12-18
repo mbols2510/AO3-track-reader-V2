@@ -177,6 +177,27 @@ test('dashboard Works tracked list: lists, deletes, and survives out-of-range va
   assert.equal((await list()).find((w) => w.id === 1000)!.seq, Number.MAX_SAFE_INTEGER);
 
   const del = await fetch(`${revived.url}/v2/works/delete`, { method: 'POST', headers, body: JSON.stringify({ ids: [1, 2, 999] }) });
-  assert.deepEqual(await del.json(), { deleted: 3 });
+  assert.deepEqual(await del.json(), { deleted: 3, removedFromList: 0 });
   assert.equal((await list()).length, 49);
+});
+
+test('dashboard forget can also drop the reading-list entry of a work', async () => {
+  const c = new TrackSyncClient(revived.url);
+  const created = await c.create('frank', 'password1');
+  assert.ok('credential' in created);
+  const headers = { Authorization: authHeader({ username: 'frank', credential: created.credential }), 'Content-Type': 'application/json' };
+  const { id: userid } = revived.db.prepare('SELECT id FROM users WHERE username = ?').get('frank') as { id: number };
+  const ins = revived.db.prepare('INSERT INTO reading_list (userid, path, timestamp) VALUES (?, ?, ?)');
+  ins.run(userid, 'https://archiveofourown.org/works/7001', 5);
+  ins.run(userid, '/works/7002/chapters/1?view_adult=true', 5);
+  ins.run(userid, '/works/70033', 5);
+  ins.run(userid, '/series/7001', 5);
+  const post = (body: unknown) => fetch(`${revived.url}/v2/works/delete`, { method: 'POST', headers, body: JSON.stringify(body) }).then((r) => r.json());
+  const rl = async () => Object.keys(await (await fetch(`${revived.url}/v2/reading-list`, { headers })).json()).sort();
+
+  assert.deepEqual(await post({ ids: [7001] }), { deleted: 0, removedFromList: 0 }, 'without the flag the list is untouched');
+  assert.equal((await rl()).length, 4);
+
+  assert.deepEqual(await post({ ids: [7001, 7002], readingList: true }), { deleted: 0, removedFromList: 2 });
+  assert.deepEqual(await rl(), ['/series/7001', '/works/70033']);
 });

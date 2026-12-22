@@ -2,7 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "lib": ["es2023", "dom", "dom.iterable"],
-    "types": ["node", "chrome"],
+    "types": ["node"],
     "paths": {
       "@ao3track/core": ["./packages/core/src/index.ts"],
       "@ao3track/core/*": ["./packages/core/src/*.ts"],

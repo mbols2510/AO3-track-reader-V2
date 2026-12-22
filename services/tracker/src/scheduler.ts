@@ -218,7 +218,11 @@ export class Scheduler {
       tiers[tier]++;
       consider({ kind: 'work', id, dueAt, heavy: !!row && (row.status === 'missing' || row.attempts > 0) }, row?.fetchedAt ?? null);
     }
-    for (const id of targets.series) {
+    // Series of followed works are read too, so their other parts can be found.
+    const series = new Set(targets.series);
+    for (const row of rows.values()) for (const s of row.meta?.series ?? []) series.add(s.id);
+    tiers.series = series.size;
+    for (const id of series) {
       const c = this.cache.getSeries(id);
       consider({ kind: 'series', id, dueAt: c ? c.fetchedAt + s.seriesMs : 0, heavy: false }, c?.fetchedAt ?? null);
     }
@@ -271,7 +275,9 @@ export class Scheduler {
         // Nothing else is due: a few tracked-only works (a reading position, no reading list), the oldest first.
         // A daily cap spreads even a first pass over thousands of never-seen works across weeks.
         const days = Math.max(1, this.config.schedule.trackedMs / 86400_000);
-        const cap = Math.max(50, Math.ceil(((targets.tracked?.length ?? 0) / days) * 1.5));
+        // While works have never been looked at, go faster so a backlog is done in about a week.
+        const backlog = plan.tracked.some((i) => i.dueAt === 0);
+        const cap = Math.max(backlog ? 250 : 50, Math.ceil(((targets.tracked?.length ?? 0) / days) * 1.5));
         const dayKey = new Date(this.now()).toISOString().slice(0, 10);
         const [kd, kn] = (this.cache.getKv('trackedToday') ?? '').split(':');
         const usedToday = kd === dayKey ? Number(kn) || 0 : 0;

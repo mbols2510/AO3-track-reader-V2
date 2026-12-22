@@ -44,7 +44,6 @@ const ICONS: Record<string, string> = {
 for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24">${ICONS[el.dataset.icon!] ?? ''}</svg>`);
 
 document.documentElement.classList.add(api.platform === 'win32' ? 'win' : api.platform === 'darwin' ? 'mac' : 'linux');
-if (api.platform === 'win32') document.documentElement.classList.add('mica');
 
 // ---------------------------------------------------------------- state
 let prefs: Prefs;
@@ -153,7 +152,6 @@ api.on('location', (loc: { number: number; location: number | null; percent: num
   renderPill();
 });
 api.on('toast', toast);
-api.on('theme', (dark: boolean) => { document.documentElement.classList.toggle('dark', dark); document.documentElement.style.colorScheme = dark ? 'dark' : 'light'; });
 api.on('focusUrl', () => urlInput.focus());
 api.on('togglePane', () => setPane(document.body.classList.contains('pane-closed')));
 
@@ -346,6 +344,13 @@ api.on('renameGroup', (name: string) => {
 });
 
 
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+function ago(ts: number) {
+  const s = Math.round((ts - Date.now()) / 1000), a = Math.abs(s);
+  if (a < 3600) return relative.format(Math.min(0, Math.round(s / 60)), 'minute');
+  return a < 86400 ? relative.format(Math.round(s / 3600), 'hour') : relative.format(Math.round(s / 86400), 'day');
+}
+
 function card(i: ReadingListItem) {
   const pct = i.chaptersPublished ? Math.min(100, (i.chaptersRead / i.chaptersPublished) * 100) : 0;
   const tags: HTMLElement[] = [];
@@ -382,6 +387,7 @@ function card(i: ReadingListItem) {
     h('div', { class: 'by' }, i.kind === 'other' ? i.detail || (/\/tags\/|[?&]tag_id=/.test(i.key) ? 'All works' : '') : [i.authors.join(', '), i.fandoms.slice(0, 2).map(fandomLabel).join(', ')].filter(Boolean).join(' · ') || (i.kind === 'series' ? 'Series' : '')),
     i.kind === 'work' && i.chaptersPublished ? h('div', { class: `bar${pct >= 100 ? ' full' : ''}` }, h('i', { style: `width:${pct}%` } as never)) : null,
     h('div', { class: 'meta' }, ...tags, i.updated ? h('span', { class: 'when' }, i.updated) : null),
+    i.kind === 'other' ? null : h('div', { class: 'scanned', title: i.fetchedAt ? new Date(i.fetchedAt).toLocaleString() : '' }, i.fetchedAt ? `Scanned ${ago(i.fetchedAt)}` : 'Never scanned'),
     actions,
   );
   (el.querySelector('.bar > i') as HTMLElement | null)?.style.setProperty('width', `${pct}%`);
@@ -434,7 +440,6 @@ for (const el of $$<HTMLInputElement | HTMLSelectElement>('[data-k]')) {
     void api.invoke('ui:settings', settings);
   });
 }
-for (const b of $$('#theme button')) b.onclick = () => api.invoke('ui:prefs', { theme: b.dataset.v });
 const font = $<HTMLInputElement>('#font-size');
 font.oninput = () => { $('#font-val').textContent = `${font.value}%`; };
 font.onchange = () => api.invoke('ui:prefs', { fontSize: Number(font.value) });
@@ -521,7 +526,6 @@ api.on('state', (st: { sync: any; settings: ReaderSettings; prefs: Prefs; filter
     const v = getK(settings, el.dataset.k!);
     if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
   }
-  for (const b of $$('#theme button')) b.classList.toggle('on', b.dataset.v === prefs.theme);
   for (const b of $$('#font-scope button')) b.classList.toggle('on', b.dataset.v === (prefs.fontScope ?? 'page'));
   font.value = String(prefs.fontSize);
   $('#font-val').textContent = `${prefs.fontSize}%`;

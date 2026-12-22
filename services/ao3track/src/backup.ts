@@ -6,6 +6,8 @@ import { strToU8, strFromU8, unzipSync, zipSync } from 'fflate';
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import pkg from '../package.json' with { type: 'json' };
 import type { Db } from '../../tracksync/src/db.ts';
+import { MetaCache } from '../../tracker/src/cache.ts';
+import { exportToSqlite } from './pgcopy.ts';
 import { Auth, type UserRow } from '../../tracksync/src/auth.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -158,8 +160,9 @@ const REQUIRED_TABLES: Record<string, string[]> = {
 
 const sqlQuote = (p: string) => `'${p.replace(/'/g, "''")}'`;
 
-/** A consistent snapshot of a live SQLite database into `dest` (works while it's being written, WAL or not). */
-function snapshot(db: DatabaseSync, dest: string) {
+/** A consistent snapshot of a live database into `dest`, a SQLite file (works while it's being written). */
+function snapshot(db: Db, dest: string, kind: 'sync' | 'tracker') {
+  if (db.dialect === 'postgres') return exportToSqlite(db, dest, kind);
   db.exec(`VACUUM INTO ${sqlQuote(dest)}`);
 }
 
@@ -389,17 +392,20 @@ export class BackupManager {
     try {
       const files: Record<string, Uint8Array> = {};
       const sizes: { name: string; size: number }[] = [];
-      const addDb = async (file: string, db: DatabaseSync) => {
+      const addDb = async (file: string, db: Db) => {
         const p = join(work, file);
-        snapshot(db, p);
+        snapshot(db, p, file === SYNC_FILE ? 'sync' : 'tracker');
         const data = new Uint8Array(await readFile(p));
         files[file] = data; sizes.push({ name: file, size: data.byteLength });
         await unlink(p);
       };
       await addDb(SYNC_FILE, this.db);
-      if (includeTracker && existsSync(this.paths.trackerDb)) {
+      if (includeTracker && this.db.dialect === 'postgres') {
+        const cache = new MetaCache(this.paths.trackerDb);
+        try { await addDb(TRACKER_FILE, cache.db); } finally { cache.close(); }
+      } else if (includeTracker && existsSync(this.paths.trackerDb)) {
         const tdb = new DatabaseSync(this.paths.trackerDb);
-        try { tdb.exec('PRAGMA busy_timeout = 5000'); await addDb(TRACKER_FILE, tdb); } finally { tdb.close(); }
+        try { tdb.exec('PRAGMA busy_timeout = 5000'); await addDb(TRACKER_FILE, tdb as unknown as Db); } finally { tdb.close(); }
       }
       const userCount = Number((this.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n);
       const t = this.now();

@@ -94,8 +94,8 @@ const listPath = (id: number) => `https://archiveofourown.org/works/${id}`;
 
 function seeded() {
   const db = openDb(':memory:');
-  const ins = db.prepare("INSERT INTO users (username, pwhash, created) VALUES (?, 'x', 0)");
-  const u1 = Number(ins.run('ann').lastInsertRowid), u2 = Number(ins.run('bob').lastInsertRowid);
+  const ins = db.prepare("INSERT INTO users (username, pwhash, created) VALUES (?, 'x', 0) RETURNING id");
+  const u1 = Number(ins.get('ann').id), u2 = Number(ins.get('bob').id);
   const store = new SyncStore(db), prefs = new PrefsStore(db);
   store.syncReadingList(u1, { last_sync: 0, paths: { [listPath(1)]: 100, [listPath(2)]: 100, 'https://archiveofourown.org/series/5': 100 } });
   store.syncReadingList(u2, { last_sync: 0, paths: { [listPath(2)]: 100 } });

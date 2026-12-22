@@ -1,7 +1,6 @@
 import { defaultReaderSettings, emptySyncState, type ReaderSettings, type SyncState, type WorkMeta, type SeriesMeta } from '@ao3track/core';
 
 export interface Prefs {
-  theme: 'system' | 'light' | 'dark';
   fontSize: number;              // percent
   fontScope: 'page' | 'story';   // enlarge the whole AO3 page (zoom) or only the story text
   trackerUrl: string;            // optional tracker service, e.g. http://localhost:8081
@@ -33,7 +32,7 @@ export const defaultState = (): AppState => ({
   sync: emptySyncState(),
   settings: defaultReaderSettings(),
   prefs: {
-    theme: 'system', fontSize: 100, fontScope: 'page', trackerUrl: '', trackerKey: '', refreshHours: 6,
+    fontSize: 100, fontScope: 'page', trackerUrl: '', trackerKey: '', refreshHours: 6,
     homeUrl: 'https://archiveofourown.org/', lastUrl: null, favourites: [],
     readingListSort: 'unread', readingListFilter: 'all', readingListGroup: 'fandom', collapsedGroups: [], fandomNames: {},
     bounds: { width: 1280, height: 860 }, paneOpen: true, shareAo3Login: true, skipUpdateVersion: null,

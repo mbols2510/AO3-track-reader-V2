@@ -13,13 +13,38 @@ const NAV = [
   ['backups', 'Backups', 'archive'], ['connect', 'Connect apps', 'plug'], ['data', 'Import & export', 'swap'], ['account', 'Account', 'user'],
 ];
 
-function setState(s) { document.body.dataset.state = s; }
+function setState(s) { document.body.dataset.state = s; setMenu(false); }
+
+// On narrow screens the sidebar is a disclosure behind the header's menu button.
+const narrow = matchMedia('(max-width: 760px)');
+const menuBtn = $('#menu');
+function setMenu(open) {
+  const signedIn = document.body.dataset.state === 'app';
+  menuBtn.hidden = !signedIn || !narrow.matches;
+  menuBtn.setAttribute('aria-expanded', String(open));
+  $('#nav').hidden = !signedIn || (narrow.matches && !open);
+}
+const menuOpen = () => menuBtn.getAttribute('aria-expanded') === 'true';
+menuBtn.addEventListener('click', () => {
+  const opening = !menuOpen();
+  setMenu(opening);
+  if (opening) ($('#nav a[aria-current]') ?? $('#nav a'))?.focus();
+});
+$('#nav').addEventListener('click', (e) => {
+  if (!narrow.matches || !e.target.closest('a') || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  setMenu(false);
+  $('#main').focus({ preventScroll: true });
+});
+// Safari doesn't focus a clicked link, so a null relatedTarget must not close the menu under the pointer.
+$('#nav').addEventListener('focusout', (e) => { if (e.relatedTarget && e.relatedTarget !== menuBtn && !$('#nav').contains(e.relatedTarget)) setMenu(false); });
+addEventListener('pointerdown', (e) => { if (menuOpen() && !$('#nav').contains(e.target) && !menuBtn.contains(e.target)) setMenu(false); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuOpen()) { setMenu(false); menuBtn.focus(); } });
+narrow.addEventListener('change', () => { const inNav = $('#nav').contains(document.activeElement); setMenu(false); if (narrow.matches && inNav) menuBtn.focus(); });
 
 function buildNav() {
   const nav = $('#nav');
-  nav.replaceChildren(...NAV.filter(([id]) => id !== 'backups' || app.owner).map(([id, label, ic]) =>
-    h('a', { href: `#/${id}`, 'data-page': id }, icon(ic), h('span', label), id === 'backups' ? h('i.dot', { id: 'backup-dot', hidden: true, title: 'Needs attention' }) : null)));
-  nav.hidden = false;
+  nav.replaceChildren(h('ul.nav-list', NAV.filter(([id]) => id !== 'backups' || app.owner).map(([id, label, ic]) =>
+    h('li', h('a', { href: `#/${id}`, 'data-page': id }, icon(ic), h('span', label), id === 'backups' ? h('i.dot', { id: 'backup-dot', hidden: true, title: 'Needs attention' }) : null)))));
 }
 function markNav() {
   $$('#nav a').forEach((a) => (a.dataset.page === current ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
@@ -68,7 +93,7 @@ async function render() {
   $('#loading').hidden = true;
   if (!session.auth) {
     setState('auth'); pages = {}; current = null;
-    $('#view-auth').hidden = false; $('#pages').hidden = true; $('#nav').hidden = true; $('#who').hidden = true;
+    $('#view-auth').hidden = false; $('#pages').hidden = true; $('#who').hidden = true;
     document.title = 'Sign in · Ao3Track';
     return;
   }
@@ -77,10 +102,10 @@ async function render() {
     app.me = me;
   } catch { return; }   // session expiry is handled by the 401 hook
   app.owner = !!app.sys?.isOwner;
-  setState('app');
   $('#view-auth').hidden = true; $('#who').hidden = false;
   $('#who-name').textContent = session.auth.username;
   buildNav(); mountPages();
+  setState('app');
   await route();
 }
 
@@ -147,11 +172,11 @@ function overviewPage() {
     section('AO3 tracker', 'Looks up work details on AO3 politely, one slow request at a time, and tells you about updates.', trackerBox),
     h('div', { id: 'ov-backup' }, backupBox));
 
-  const metric = (v, l) => h('div.metric', h('b', v), h('span', l));
+  const metric = (v, l, ic) => h('div.metric', h('div.metric-head', h('span.icon-tile', icon(ic)), h('span', l)), h('b', v));
   function drawMetrics() {
     const m = app.me ?? {};
-    metrics.replaceChildren(metric(num(m.works), 'Works tracked'), metric(num(m.readingList), 'In reading list'), metric(num(m.listFilters), 'List filters'),
-      metric(m.lastActivity ? ago(m.lastActivity) : 'Never', 'Last reading activity'));
+    metrics.replaceChildren(metric(num(m.works), 'Works tracked', 'book'), metric(num(m.readingList), 'In reading list', 'archive'), metric(num(m.listFilters), 'List filters', 'swap'),
+      metric(m.lastActivity ? ago(m.lastActivity) : 'Never', 'Last reading activity', 'clock'));
   }
 
   function drawTracker() {
@@ -311,7 +336,7 @@ function libraryPage() {
     for (const id of [...sel]) if (!works.has(id)) sel.delete(id);
     if (isOther) {
       const l = others.filter((o) => !view.q || `${o.title} ${o.path}`.toLowerCase().includes(view.q)).sort((a, b) => b.ts - a.ts);
-      listEl.replaceChildren(...(l.length ? l.slice(0, view.shown).map((o) => h('li.flat', h('div', h('a.t', { href: o.path.replace(/^http:/, 'https:'), target: '_blank', rel: 'noopener' }, o.title), h('div.m', 'Saved listing, search or tag page')), h('span.when', date(o.ts)))) : [h('li.flat.empty', view.q ? 'Nothing matches that search.' : 'No other saved pages.')]));
+      listEl.replaceChildren(...(l.length ? l.slice(0, view.shown).map((o) => h('li.flat', h('div', h('a.t', { href: o.path.replace(/^http:/, 'https:'), target: '_blank', rel: 'noopener' }, o.title), h('div.m', o.series ? 'Series' : 'Saved listing, search or tag page'), o.series ? scanned(o.scanned) : null), h('span.when', date(o.ts)))) : [h('li.flat.empty', view.q ? 'Nothing matches that search.' : 'No other saved pages.')]));
       return more(l.length);
     }
     const l = visible(), vis = l.slice(0, view.shown);
@@ -322,7 +347,7 @@ function libraryPage() {
     all.checked = vis.length > 0 && vis.every((w) => sel.has(w.id));
     all.indeterminate = !all.checked && vis.some((w) => sel.has(w.id));
     if (!l.length) {
-      listEl.replaceChildren(h('li.flat.empty', works.size ? 'No works match. Try another search or filter.' : 'Nothing here yet. Read a work with the browser extension or desktop reader and it will show up.'));
+      listEl.replaceChildren(h('li.flat.empty', works.size ? 'No works match. Try another search or filter.' : 'Nothing here yet. Read a work with the desktop reader and it will show up.'));
       return more(0);
     }
     listEl.replaceChildren(...vis.map(row));
@@ -332,12 +357,14 @@ function libraryPage() {
     $('.pager', el)?.remove();
     if (total > view.shown) el.append(h('div.pager', h('button.btn', { type: 'button', onclick: () => { view.shown += 150; draw(); } }, `Show more (${num(total - view.shown)} left)`)));
   }
+  /** undefined = not asked yet (or no tracker), 0 = never looked at. */
+  const scanned = (ts) => (ts === undefined ? null : h('div.m.scanned', { title: ts ? dateTime(ts) : null }, ts ? `Scanned ${ago(ts)}` : 'Never scanned'));
   function row(w) {
     const p = pref(w.id);
     const where = w.pos ? (w.pos.location === null ? `Finished chapter ${w.pos.number}` : `Chapter ${w.pos.number}`) + (w.total ? ` of ${w.total}` : '') : 'In your reading list';
     const cb = h('input', { type: 'checkbox', checked: sel.has(w.id), 'aria-label': `Select ${w.title ?? `work ${w.id}`}`, onchange: () => { cb.checked ? sel.add(w.id) : sel.delete(w.id); draw(); } });
     return h('li', { class: sel.has(w.id) ? 'selected' : null }, cb,
-      h('div', h('a.t', { href: `https://archiveofourown.org/works/${w.id}`, target: '_blank', rel: 'noopener' }, w.title ?? `Work ${w.id}`), h('div.m', [where, w.meta].filter(Boolean).join(' · '))),
+      h('div', h('a.t', { href: `https://archiveofourown.org/works/${w.id}`, target: '_blank', rel: 'noopener' }, w.title ?? `Work ${w.id}`), h('div.m', [where, w.meta].filter(Boolean).join(' · ')), scanned(w.scanned)),
       h('div.chips', w.lost ? h('span.chip.lost', { title: 'AO3 says this work no longer exists (404), most likely deleted by its author. Your reading position is kept.' }, 'Lost') : null, p.notify ? h('span.chip.on', { title: 'You get an ntfy message when this work updates' }, 'Notify') : null,
         p.download ? h('span.chip.on', { title: `Saved to the ${LIB[p.download].toLowerCase()} library when it updates` }, `EPUB · ${LIB[p.download]}`) : null),
       h('span.when', { title: w.pos ? 'Last read' : 'Added to reading list' }, date(Math.max(w.pos?.timestamp ?? 0, w.listed ?? 0))));
@@ -394,19 +421,22 @@ function libraryPage() {
       if (!Array.isArray(list)) throw new Error('The server sent an unexpected answer.');
       const old = works;
       works = new Map(); others = [];
-      const get = (id) => { let w = works.get(id); if (!w) { const o = old.get(id); w = { id, pos: null, listed: null, title: o?.title ?? null, meta: o?.meta ?? '', total: o?.total }; works.set(id, w); } return w; };
+      const get = (id) => { let w = works.get(id); if (!w) { const o = old.get(id); w = { id, pos: null, listed: null, title: o?.title ?? null, meta: o?.meta ?? '', total: o?.total, scanned: o?.scanned }; works.set(id, w); } return w; };
       for (const p of list) get(p.id).pos = p;
       for (const [path, ts] of Object.entries(rl ?? {})) {
         const m = path.match(/\/works\/(\d+)(?:[/?#]|$)/);
         if (m && !/\/(bookmarks|search)\b/.test(path)) get(Number(m[1])).listed = ts;
-        else others.push({ path, ts, title: /\/series\/\d+$/.test(path) ? `Series ${path.match(/(\d+)$/)[1]}` : listingTitle(path) });
+        else others.push({ path, ts, series: /\/series\/\d+$/.test(path), title: /\/series\/\d+$/.test(path) ? `Series ${path.match(/(\d+)$/)[1]}` : listingTitle(path) });
       }
       stale.library = false; loaded = true;
       draw();
       const seriesIds = others.map((o) => o.path.match(/\/series\/(\d+)$/)?.[1]).filter(Boolean);
       if (seriesIds.length) call('GET', `/v2/series-meta?ids=${seriesIds.join(',')}`, undefined, { quiet: true }).then((r) => {
-        const names = new Map((r.series ?? []).map((s) => [String(s.seriesid), s.title]));
-        for (const o of others) { const n = names.get(o.path.match(/\/series\/(\d+)$/)?.[1]); if (n) o.title = n; }
+        const names = new Map((r.series ?? []).map((s) => [String(s.seriesid), s]));
+        for (const o of others) {
+          const id = o.path.match(/\/series\/(\d+)$/)?.[1]; if (!id) continue;
+          o.title = names.get(id)?.title ?? o.title; o.scanned = names.get(id)?.fetchedAt ?? 0;
+        }
         draw();
       }).catch(() => {});   // the tracker is optional; the entry stays "Series 123"
       call('GET', '/v2/work-prefs').then((p) => { prefs = p ?? {}; draw(); drawNotice(); }).catch(() => {});
@@ -421,6 +451,7 @@ function libraryPage() {
             w.meta = w.meta || [m.authors?.join(', '), m.fandoms?.[0]].filter(Boolean).join(' · ');
           }
           for (const id of r.lost ?? []) { const w = works.get(id); if (w) w.lost = true; }
+          for (const id of missing.slice(i, i + 200)) works.get(id).scanned = r.scanned?.[id] ?? 0;   // 0 = never
           draw();
         } catch { break; }   // the tracker is optional; titles just stay as "Work 123"
       }
@@ -483,7 +514,7 @@ function connectPage() {
       const api = app.info.apiUrl || API;
       const root = api.replace(/\/api\/?$/, '');
       el.replaceChildren(
-        pageHead('Connect apps', 'Point the desktop reader and the browser extension at this server. Sync and the AO3 tracker share one address.'),
+        pageHead('Connect apps', 'Point the desktop reader at this server. Sync and the AO3 tracker share one address.'),
         h('div.panel.stack', copyRow('Sync server (API) URL', api, 'Use this where an app asks for the sync or API address.'), copyRow('Tracker URL', root, 'Use this where an app asks for the tracker. It’s the same server.')),
         section('Set up an app', null, h('ol.steps', h('li', 'Open the app’s settings and find the sync section.'), h('li', 'Paste the addresses above.'),
           h('li', 'Sign in with your account here. Each device gets its own token.'), h('li', 'If you set an API key on the server, enter it in the app’s tracker key field. Otherwise leave it empty.')),

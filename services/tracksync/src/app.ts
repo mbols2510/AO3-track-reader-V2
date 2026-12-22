@@ -381,6 +381,18 @@ export async function mountTracksync(app: FastifyInstance, db: Db, config: Confi
     return { ...store.allReadingListTargets(), tracked: store.allTrackedWorkIds() };
   });
 
+  app.get('/internal/series-sources', async (req, reply) => {
+    if (!config.internalToken || req.headers['x-internal-token'] !== config.internalToken) return reply.code(404).send();
+    return { users: store.seriesSources() };
+  });
+
+  app.post('/internal/series-add', async (req, reply) => {
+    if (!config.internalToken || req.headers['x-internal-token'] !== config.internalToken) return reply.code(404).send();
+    const b = (req.body ?? {}) as { userid?: number; offers?: { workid: number; from: number | null }[] };
+    if (!Number.isInteger(b.userid) || !Array.isArray(b.offers)) return reply.code(400).send({ error: 'userid and offers required' });
+    return { added: store.addSeriesWorks(b.userid!, b.offers) };
+  });
+
   app.get('/internal/watch-targets', async (req, reply) => {
     if (!config.internalToken || req.headers['x-internal-token'] !== config.internalToken) return reply.code(404).send();
     return { works: prefs.watchTargets() };

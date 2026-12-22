@@ -130,7 +130,7 @@ export function confirmDialog({ title, body, confirm = 'Confirm', danger = false
     const form = h('form', { method: 'dialog', class: 'dlg-form' },
       h('h2', { id: 'dlg-title' }, title),
       h('div', { id: 'dlg-body', class: 'dlg-body' }, body),
-      typed ? h('label.field', 'Type ', h('strong', typed), ' to continue', input) : null,
+      typed ? h('label.field', h('span', 'Type ', h('strong', typed), ' to continue'), input) : null,
       h('div.row.end', h('button.btn.ghost', { type: 'button', onclick: () => dlg.close('cancel') }, 'Cancel'), ok));
     if (input) input.addEventListener('input', () => { ok.disabled = input.value.trim().toLowerCase() !== typed.toLowerCase(); });
     dlg.setAttribute('aria-labelledby', 'dlg-title');

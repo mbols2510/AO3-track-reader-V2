@@ -84,16 +84,6 @@ async function shareAo3Login() {
 
 // ---------------------------------------------------------------- window
 
-function applyTheme() {
-  nativeTheme.themeSource = prefs().theme;
-  const dark = nativeTheme.shouldUseDarkColors;
-  if (isWin && win) win.setTitleBarOverlay?.({ color: '#00000000', symbolColor: dark ? '#efeae6' : '#1d1b1a', height: TOOLBAR_H });
-  // AO3 has no dark mode of its own; its "Reversi" skin is the closest.
-  const s = store.data.settings;
-  s.theme = dark ? 'dark' : 'light';
-  toUi('theme', dark);
-}
-
 function layout() {
   const b = win.getContentBounds();
   ui.setBounds({ x: 0, y: 0, width: b.width, height: b.height });
@@ -109,21 +99,22 @@ function createWindow() {
     // taskbar button; a PNG here would override it with one low-res bitmap and confuse the pinned icon.
     icon: isWin && app.isPackaged ? undefined : join(__dirname, 'icon.png'),
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    titleBarOverlay: isWin ? { color: '#00000000', symbolColor: '#1d1b1a', height: TOOLBAR_H } : undefined,
-    backgroundMaterial: isWin ? 'mica' : undefined,
-    backgroundColor: isWin ? '#00000000' : undefined,
+    // Matches the toolbar; one pixel short so its bottom border stays visible.
+    titleBarOverlay: isWin ? { color: '#191820', symbolColor: '#f3f0fa', height: TOOLBAR_H - 1 } : undefined,
+    backgroundColor: '#101016',
     show: false,
   });
   if (bounds.maximized) win.maximize();
 
   ui = new WebContentsView({ webPreferences: { preload: join(__dirname, 'preload-ui.js'), sandbox: true, contextIsolation: true } });
-  if (isWin) ui.setBackgroundColor('#00000000');
+  ui.setBackgroundColor('#101016');
   page = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, 'preload-page.js'), partition: AO3_PARTITION,
       sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false,
     },
   });
+  page.setBackgroundColor('#101016'); // no white flash before AO3's dark skin arrives
   win.contentView.addChildView(ui);
   win.contentView.addChildView(page);
   layout();
@@ -139,7 +130,6 @@ function createWindow() {
 
   void ui.webContents.loadFile(join(__dirname, 'ui', 'index.html'));
   ui.webContents.once('did-finish-load', () => {
-    applyTheme();
     pushState();
     pushReadingList();
     toUi('refreshStatus', rl.status());
@@ -425,7 +415,6 @@ function wireIpc() {
     const trackerChanged = (patch.trackerUrl !== undefined && patch.trackerUrl !== prefs().trackerUrl) || (patch.trackerKey !== undefined && patch.trackerKey !== prefs().trackerKey);
     Object.assign(prefs(), patch);
     store.save();
-    if (patch.theme) applyTheme();
     if (patch.fontSize !== undefined || patch.fontScope !== undefined) void applyFontSize();
     if (trackerChanged) { void rl.refresh(false); lastSharedCookie = ''; }
     if (trackerChanged || patch.shareAo3Login) scheduleCookieShare(1_000);
@@ -528,6 +517,7 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.on('window-all-closed', () => app.quit());
 
 app.whenReady().then(() => {
+  nativeTheme.themeSource = 'dark'; // dark only: menus, dialogs and the pages' prefers-color-scheme
   Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
   const dir = app.getPath('userData');
   store = new JsonStore(join(dir, 'state.json'), defaultState);
@@ -545,7 +535,6 @@ app.whenReady().then(() => {
   // Background pauses only show as a quiet line in the reading list; the banner is
   // reserved for when AO3 blocks the page you're reading (see 'page:rateLimited').
   rl.on('status', (s) => toUi('refreshStatus', s));
-  nativeTheme.on('updated', applyTheme);
   // Keep the tracker logged in to AO3 as the reader is (cookie values are never logged).
   ses.cookies.on('changed', (_e, c) => { if (/archiveofourown\.org$/i.test(c.domain ?? '')) scheduleCookieShare(5_000); });
   scheduleCookieShare(4_000);

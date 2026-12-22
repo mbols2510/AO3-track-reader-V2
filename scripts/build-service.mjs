@@ -8,7 +8,13 @@ const name = process.argv[2];
 const root = resolve(import.meta.dirname, '..', 'services', name);
 await rm(resolve(root, 'dist'), { recursive: true, force: true });
 await build({
-  entryPoints: [resolve(root, 'src/server.ts'), ...(existsSync(resolve(root, 'src/cli.ts')) ? [resolve(root, 'src/cli.ts')] : [])],
+  // pgworker is its own file: it runs in a worker thread (see tracksync/src/pg.ts).
+  entryPoints: [
+    { in: resolve(root, 'src/server.ts'), out: 'server' },
+    ...(existsSync(resolve(root, 'src/cli.ts')) ? [{ in: resolve(root, 'src/cli.ts'), out: 'cli' }] : []),
+    { in: resolve(root, '../tracksync/src/pgworker.ts'), out: 'pgworker' },
+  ],
+  external: ['pg-native'],
   outdir: resolve(root, 'dist'),
   bundle: true,
   platform: 'node',

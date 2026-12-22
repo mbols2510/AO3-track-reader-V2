@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 /**
  * The small PowerShell helper that installs an update for "Install now" (#10).
  *
@@ -28,12 +30,16 @@ export interface InstallScriptOptions {
   msiLogPath: string;
   /** One line: "ok", "cancelled" or "failed <code>"; read and deleted by the reader at its next start. */
   resultPath: string;
+  /** Written by the helper as its first action; the reader only closes once it sees this. */
+  startedPath: string;
+  /** Written by the reader when it gave up waiting: a helper that starts late must then do nothing. */
+  cancelPath: string;
 }
 
 /** Where the helper writes in a given temp folder. */
 export function updatePaths(tempDir: string, sep = '\\') {
   const j = (n: string) => `${tempDir.replace(/[\\/]+$/, '')}${sep}${n}`;
-  return { logPath: j('ArchiveTrackReader-update.log'), msiLogPath: j('ArchiveTrackReader-update-msi.log'), resultPath: j('ArchiveTrackReader-update.result') };
+  return { cancelPath: j('ArchiveTrackReader-update.cancel'), scriptPath: j('ArchiveTrackReader-update.ps1'), startedPath: j('ArchiveTrackReader-update.started'), logPath: j('ArchiveTrackReader-update.log'), msiLogPath: j('ArchiveTrackReader-update-msi.log'), resultPath: j('ArchiveTrackReader-update.result') };
 }
 
 /** Quote for a single-quoted PowerShell string. */
@@ -51,7 +57,9 @@ export function installScript(o: InstallScriptOptions): string {
   ];
   return [
     "$ErrorActionPreference = 'Continue'",
-    `try { Start-Transcript -LiteralPath ${q(o.logPath)} -Force | Out-Null } catch {}`,
+    `try { Set-Content -LiteralPath ${q(o.startedPath)} -Value $PID -Encoding ASCII } catch {}`,
+    `if (Test-Path -LiteralPath ${q(o.cancelPath)}) { exit }`,
+    `try { Start-Transcript -LiteralPath ${q(o.logPath)} -Append | Out-Null } catch {}`,
     `$result = 'failed unknown'`,
     'try {',
     `  $Host.UI.RawUI.WindowTitle = 'Archive Track Reader - installing update'`,
@@ -94,10 +102,35 @@ export function installScript(o: InstallScriptOptions): string {
   ].join('\n');
 }
 
-/** Arguments for powershell.exe; -EncodedCommand avoids every quoting problem with paths. */
-export function installScriptArgs(o: InstallScriptOptions): string[] {
-  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-EncodedCommand', Buffer.from(installScript(o), 'utf16le').toString('base64')];
+/**
+ * How to start the helper. PowerShell spawned directly and detached gets no console on Windows and quits
+ * before running a line (the reader closed and nothing else happened, not even a log). `start` gives it a
+ * console of its own, independent of the reader. The script goes in a file: cmd.exe limits command length.
+ */
+export function launchCommand(scriptPath: string) {
+  return {
+    file: 'cmd.exe',
+    args: ['/d', '/s', '/c', `"start "Archive Track Reader update" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${scriptPath}""`],
+    options: { detached: true, stdio: 'ignore' as const, windowsVerbatimArguments: true },
+  };
+}
+
+/** Writes and starts the helper; resolves once it is running, rejects if it never reports in. */
+export async function launchHelper(script: string, paths: { scriptPath: string; startedPath: string; cancelPath: string }, timeoutMs = 30_000): Promise<void> {
+  rmSync(paths.startedPath, { force: true });
+  rmSync(paths.cancelPath, { force: true });
+  writeFileSync(paths.scriptPath, `\uFEFF${script}`, 'utf8'); // the BOM makes Windows PowerShell read non-ASCII paths correctly
+  const c = launchCommand(paths.scriptPath);
+  const child = spawn(c.file, c.args, c.options);
+  let failure: Error | null = null;
+  child.once('error', (e) => { failure = e; });
+  child.unref();
+  for (const until = Date.now() + timeoutMs; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+    if (failure) throw failure;
+    if (existsSync(paths.startedPath)) return;
+  }
+  writeFileSync(paths.cancelPath, 'gave up');
+  throw new Error(`The helper did not start within ${Math.round(timeoutMs / 1000)} seconds (blocked by antivirus or a PowerShell policy?).`);
 }
 
 export type UpdateOutcome = { kind: 'ok' | 'cancelled' | 'failed'; code?: string };

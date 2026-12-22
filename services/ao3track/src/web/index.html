@@ -3,27 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#a4161a">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#191820">
   <title>Ao3Track</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23a4161a'/%3E%3Cpath d='M9 8h10a4 4 0 014 4v12H13a4 4 0 01-4-4zM9 20a4 4 0 014-4h10' fill='none' stroke='%23fff' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='8' fill='%238050e5'/%3E%3Crect x='10.5' y='10.5' width='13' height='13' rx='2' fill='none' stroke='%23fff' stroke-width='2' transform='rotate(45 17 17)'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-state="loading">
   <a class="skip" href="#main">Skip to content</a>
 
+  <header class="topbar">
+    <div class="brand-area">
+      <button class="btn ghost menu-toggle" id="menu" type="button" aria-controls="nav" aria-expanded="false" hidden><span class="menu-icon" aria-hidden="true"></span><span class="sr-only">Navigation</span></button>
+      <a class="brand" href="#/overview">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span><strong>Ao3Track</strong><small id="server-line">Self-hosted</small></span>
+      </a>
+    </div>
+    <div class="who" id="who" hidden>
+      <span class="who-name" id="who-name"></span>
+      <button class="btn sm" id="logout" type="button">Sign out</button>
+    </div>
+  </header>
+
   <div class="shell">
-    <header class="side" id="side">
-      <div class="brand">
-        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 8h10a4 4 0 014 4v12H13a4 4 0 01-4-4zM9 20a4 4 0 014-4h10"/></svg>
-        <div><strong>Ao3Track</strong><small id="server-line">Self-hosted</small></div>
-      </div>
-      <nav id="nav" aria-label="Sections" hidden></nav>
-      <div class="who" id="who" hidden>
-        <span class="who-name" id="who-name"></span>
-        <button class="btn ghost sm" id="logout" type="button">Sign out</button>
-      </div>
-    </header>
+    <nav class="side" id="nav" aria-label="Sections" hidden></nav>
 
     <main id="main" tabindex="-1">
       <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>

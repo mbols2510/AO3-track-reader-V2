@@ -59,16 +59,12 @@ export interface ReaderSettings {
   unitConv: { temp: UnitConvSetting; dist: UnitConvSetting; volume: UnitConvSetting; weight: UnitConvSetting };
   tags: { showCatTags: boolean; showWIPTags: boolean; showRatingTags: boolean };
   listFiltering: { hideFilteredWorks: boolean; onlyGeneralTeen: boolean };
-  override_site_theme: boolean;
-  theme: 'light' | 'dark';
 }
 
 export const defaultReaderSettings = (): ReaderSettings => ({
   unitConv: { temp: UnitConv.None, dist: UnitConv.None, volume: UnitConv.None, weight: UnitConv.None },
   tags: { showCatTags: true, showWIPTags: true, showRatingTags: true },
   listFiltering: { hideFilteredWorks: false, onlyGeneralTeen: false },
-  override_site_theme: false,
-  theme: 'light',
 });
 
 /** Metadata the tracker extracts for a work (from its search blurb). */

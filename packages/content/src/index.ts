@@ -13,7 +13,8 @@ const DARK_SKIN = '/stylesheets/skins/skin_929_reversi/1_user_all_.css';
 /** Run everything on an AO3 page. */
 export function run(bridge: Bridge) {
   const s = bridge.settings;
-  if (s.override_site_theme && s.theme === 'dark' && !document.querySelector(`link[href="${DARK_SKIN}"]`)) {
+  // The reader is dark only, so AO3 always gets its dark skin.
+  if (!document.querySelector(`link[href="${DARK_SKIN}"]`)) {
     const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: DARK_SKIN });
     document.head.append(link);
   }

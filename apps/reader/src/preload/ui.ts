@@ -6,7 +6,7 @@ const INVOKE = new Set([
   'ui:readingList:markRead', 'ui:prefs', 'ui:settings', 'ui:removeFilter', 'ui:signIn', 'ui:signOut', 'ui:syncNow',
   'ui:workMenu', 'ui:testTracker', 'ui:migrate', 'ui:exportFile', 'ui:importFile', 'ui:openExternal', 'ui:version', 'ui:checkUpdate', 'ui:groupMenu',
 ]);
-const EVENTS = new Set(['state', 'readingList', 'refreshStatus', 'page', 'location', 'toast', 'theme', 'rateLimited', 'focusUrl', 'togglePane', 'syncStatus', 'renameGroup']);
+const EVENTS = new Set(['state', 'readingList', 'refreshStatus', 'page', 'location', 'toast', 'rateLimited', 'focusUrl', 'togglePane', 'syncStatus', 'renameGroup']);
 
 contextBridge.exposeInMainWorld('ao3', {
   platform: process.platform,

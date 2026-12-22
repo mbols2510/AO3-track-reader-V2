@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.7.0 — 2026-12-22
+
+### New
+- **Every part of a series is added to your reading list** when the work or the series is on it, with the same notify and download settings. A work you remove stays removed.
+- **Each work and series shows when it was last scanned**, in the dashboard and the reader. Works that were never scanned are now caught up at up to 250 a day.
+- **PostgreSQL** can be used instead of the built-in SQLite files (`DATABASE_URL`). Existing data is copied over on the first start. Backups work the same and restore into either.
+- **New look** for the dashboard and the reader: one dark theme, sidebar and cards.
+
+### Changes
+- **Notifications are only sent for new chapters**, and list their numbers and titles. Tapping one opens the first new chapter. A typo fix or other edit no longer sends anything (it still refreshes a downloaded EPUB).
+- **The browser extension has been removed.**
+- Light mode has been removed, along with the reader's Appearance setting. AO3 pages in the reader now always use AO3's dark “Reversi” skin.
+
+### Fixes
+- **"Install now" in the reader closed the app and then nothing happened.** Windows gave the install helper no console, so it quit before its first line. It now gets its own window, and the reader only closes once the helper says it is running. **Install 2.7.0 by hand once** (run the MSI from the release page): the updater in older versions is the part that is broken.
+- Series with more than 20 works were cut off after the first page.
+
 ## 2.6.11 — 2026-12-18
 
 ### Fixes

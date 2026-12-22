@@ -61,7 +61,7 @@ export class PrefsStore {
         const notify = patch.notify !== undefined ? patch.notify : (cur ? !!cur.notify : dflt);
         const download = patch.download !== undefined ? patch.download : (cur?.download ?? null);
         if (notify === dflt && !download) this.s.get('DELETE FROM work_prefs WHERE userid = ? AND workid = ?').run(userid, id);
-        else this.s.get('INSERT OR REPLACE INTO work_prefs (userid, workid, notify, download) VALUES (?, ?, ?, ?)').run(userid, id, notify ? 1 : 0, download);
+        else this.s.get('INSERT INTO work_prefs (userid, workid, notify, download) VALUES (?, ?, ?, ?) ON CONFLICT (userid, workid) DO UPDATE SET notify = excluded.notify, download = excluded.download').run(userid, id, notify ? 1 : 0, download);
         n++;
       }
     });
@@ -87,7 +87,7 @@ export class PrefsStore {
   /** `token`: undefined keeps the stored one, null/'' removes it. */
   setNtfy(userid: number, v: { url: string; topic: string; token?: string | null }) {
     const token = v.token === undefined ? (this.getNtfy(userid)?.token ?? null) : (v.token || null);
-    this.s.get('INSERT OR REPLACE INTO user_ntfy (userid, url, topic, token) VALUES (?, ?, ?, ?)').run(userid, v.url, v.topic, token);
+    this.s.get('INSERT INTO user_ntfy (userid, url, topic, token) VALUES (?, ?, ?, ?) ON CONFLICT (userid) DO UPDATE SET url = excluded.url, topic = excluded.topic, token = excluded.token').run(userid, v.url, v.topic, token);
   }
 
   clearNtfy(userid: number) { this.s.get('DELETE FROM user_ntfy WHERE userid = ?').run(userid); }

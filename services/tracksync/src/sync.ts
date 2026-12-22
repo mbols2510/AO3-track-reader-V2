@@ -29,7 +29,8 @@ const loc = (v: unknown): number | null => (v === null || v === undefined ? null
  * original service) can hold numbers too large for JavaScript; node:sqlite would throw on
  * the whole query, so those are read as BigInt and clamped instead. Stored data is untouched.
  */
-const num = (v: unknown): number => (typeof v === 'bigint' ? (v > BigInt(MAX) ? MAX : v < BigInt(-MAX) ? -MAX : Number(v)) : (v as number));
+// SQLite hands over bigint (see works()), PostgreSQL an already rounded number: both are held to the safe range.
+const num = (v: unknown): number => (typeof v === 'bigint' ? (v > BigInt(MAX) ? MAX : v < BigInt(-MAX) ? -MAX : Number(v)) : clamp(v as number));
 const fromDb = (r: Record<string, unknown>): WorkRow => ({
   id: num(r.id), chapterid: num(r.chapterid), number: num(r.number), timestamp: num(r.timestamp), seq: num(r.seq),
   location: r.location === null || r.location === undefined ? null : typeof r.location === 'string' ? int(r.location) : num(r.location),
@@ -37,7 +38,7 @@ const fromDb = (r: Record<string, unknown>): WorkRow => ({
 
 /** The work id in a reading-list path such as "https://archiveofourown.org/works/123" (null for series and anything else). */
 export function readingListWorkId(path: string): number | null {
-  const m = path.match(/\/works\/(\d+)$/);
+  const m = path.match(/\/works\/(\d+)\/?(?:[?#]|$)/);   // the key may carry a query, e.g. ?view_adult=true
   return m ? Number(m[1]) : null;
 }
 
@@ -112,7 +113,7 @@ export class SyncStore {
         n += Number(this.s.get('DELETE FROM works WHERE userid = ? AND id = ?').run(userid, id).changes);
         // Switches go with the position, unless the work is still in the reading list (then an opt-out must stick).
         this.s.get("DELETE FROM work_prefs WHERE userid = ? AND workid = ? AND NOT EXISTS (SELECT 1 FROM reading_list r WHERE r.userid = ? AND r.path LIKE '%/works/' || CAST(? AS INTEGER))").run(userid, id, userid, id);
-        this.s.get('INSERT OR REPLACE INTO deleted_works (userid, id, timestamp) VALUES (?, ?, ?)').run(userid, id, now);
+        this.s.get('INSERT INTO deleted_works (userid, id, timestamp) VALUES (?, ?, ?) ON CONFLICT (userid, id) DO UPDATE SET timestamp = excluded.timestamp').run(userid, id, now);
       }
     });
     return n;
@@ -133,6 +134,7 @@ export class SyncStore {
         const m = r.path.match(/\/works\/(\d+)(?:[/?#]|$)/);
         if (!m || !want.has(Number(m[1]))) continue;
         n += Number(this.s.get('DELETE FROM reading_list WHERE id = ?').run(r.id).changes);
+        this.markSeen(userid, Number(m[1]));
       }
     });
     return n;
@@ -159,8 +161,8 @@ export class SyncStore {
       let marker = existing.get('');
       existing.delete('');
       if (!marker) {
-        const r = this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, '', 0)`).run(userid);
-        marker = { id: Number(r.lastInsertRowid), k: '', timestamp: 0 };
+        const r = this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, '', 0) RETURNING id`).get(userid) as { id: number };
+        marker = { id: Number(r.id), k: '', timestamp: 0 };
       }
       let latest = marker.timestamp;
 
@@ -168,7 +170,10 @@ export class SyncStore {
         if (row.timestamp > latest) latest = row.timestamp;
         if (!incoming.has(k)) {
           if (row.timestamp >= lastSync) changes[k] = row.timestamp;             // added elsewhere: send to client
-          else this.s.get(`DELETE FROM ${table} WHERE id = ?`).run(row.id);       // client deleted it since last sync
+          else {                                                                   // client deleted it since last sync
+            this.s.get(`DELETE FROM ${table} WHERE id = ?`).run(row.id);
+            if (table === 'reading_list') this.forgetForSeries(userid, k);
+          }
         } else {
           incoming.delete(k);
         }
@@ -176,7 +181,7 @@ export class SyncStore {
       for (const [k, ts] of incoming) {
         if (ts > latest) latest = ts;
         if (ts >= marker.timestamp) {
-          this.s.get(`INSERT OR IGNORE INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?)`).run(userid, k, ts); // new
+          this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).run(userid, k, ts); // new
         } else {
           changes[k] = -1;                                                         // was deleted elsewhere: tell client
         }
@@ -257,7 +262,7 @@ export class SyncStore {
         let added = 0;
         for (const k of Object.keys(items ?? {})) {
           if (!k) continue;
-          const r = this.s.get(`INSERT OR IGNORE INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?)`).run(userid, k, ts);
+          const r = this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).run(userid, k, ts);
           added += Number(r.changes);
         }
         return added;
@@ -274,13 +279,62 @@ export class SyncStore {
   }
 
   /** All work and series ids across every user's reading list (for the tracker's refresher). */
+  // ---- following series ---------------------------------------------------
+
+  private markSeen(userid: number, workid: number) {
+    this.s.get('INSERT INTO series_seen (userid, workid) VALUES (?, ?) ON CONFLICT DO NOTHING').run(userid, workid);
+  }
+
+  private forgetForSeries(userid: number, path: string) {
+    const id = readingListWorkId(path);
+    if (id) this.markSeen(userid, id);
+  }
+
+  /** Per user: the works and series on the reading list, for the tracker to follow their series. */
+  seriesSources(): { userid: number; works: number[]; series: number[] }[] {
+    const rows = this.s.get("SELECT userid, path FROM reading_list WHERE path <> ''").all() as { userid: number; path: string }[];
+    const out = new Map<number, { userid: number; works: number[]; series: number[] }>();
+    for (const { userid, path } of rows) {
+      const u = out.get(userid) ?? { userid, works: [], series: [] };
+      out.set(userid, u);
+      const work = readingListWorkId(path), series = path.match(/\/series\/(\d+)$/);
+      if (work) u.works.push(work); else if (series) u.series.push(Number(series[1]));
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * Add works of followed series to the reading list. A work is only ever offered once: listed already or removed
+   * later, it stays as the user left it. `from` is the listed work that led here; its switches are copied.
+   */
+  addSeriesWorks(userid: number, offers: { workid: number; from: number | null }[]): number {
+    let added = 0;
+    tx(this.db, () => {
+      const listed = new Set((this.s.get("SELECT path FROM reading_list WHERE userid = ? AND path <> ''").all(userid) as { path: string }[])
+        .map((r) => readingListWorkId(r.path)));
+      const marker = (this.s.get("SELECT timestamp FROM reading_list WHERE userid = ? AND path = ''").get(userid) as { timestamp: number } | undefined)?.timestamp ?? 0;
+      const ts = Math.max(Date.now(), marker); // at or after the marker, so every device receives it
+      for (const { workid, from } of offers) {
+        if (!Number.isInteger(workid) || workid <= 0) continue;
+        if (this.s.get('SELECT 1 FROM series_seen WHERE userid = ? AND workid = ?').get(userid, workid)) continue;
+        this.markSeen(userid, workid);
+        if (listed.has(workid)) continue;
+        this.s.get('INSERT INTO reading_list (userid, path, timestamp) VALUES (?, ?, ?) ON CONFLICT DO NOTHING').run(userid, `http://archiveofourown.org/works/${workid}`, ts);
+        const pref = from === null ? undefined : this.s.get('SELECT notify, download FROM work_prefs WHERE userid = ? AND workid = ?').get(userid, from) as { notify: number; download: string | null } | undefined;
+        if (pref) this.s.get('INSERT INTO work_prefs (userid, workid, notify, download) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(userid, workid, pref.notify, pref.download);
+        added++;
+      }
+    });
+    return added;
+  }
+
   allReadingListTargets(): { works: number[]; series: number[] } {
     const rows = this.s.get("SELECT DISTINCT path FROM reading_list WHERE path <> ''").all() as { path: string }[];
     const works = new Set<number>(), series = new Set<number>();
     for (const { path } of rows) {
-      let m = path.match(/\/works\/(\d+)$/);
-      if (m) { works.add(Number(m[1])); continue; }
-      m = path.match(/\/series\/(\d+)$/);
+      const work = readingListWorkId(path);
+      if (work) { works.add(work); continue; }
+      const m = path.match(/\/series\/(\d+)$/);
       if (m) series.add(Number(m[1]));
     }
     return { works: [...works], series: [...series] };

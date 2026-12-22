@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
   <title>Archive Track Reader</title>
   <link rel="stylesheet" href="ui.css">
 </head>
@@ -125,11 +125,7 @@
       </section>
 
       <section>
-        <h3>Appearance</h3>
-        <div class="seg" id="theme">
-          <button data-v="system">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button>
-        </div>
-        <label class="check"><input type="checkbox" data-k="override_site_theme"> Use AO3's dark “Reversi” skin in dark mode</label>
+        <h3>Reading text</h3>
         <label>Text size <span class="muted" id="font-val"></span>
           <input type="range" id="font-size" min="60" max="250" step="10">
         </label>

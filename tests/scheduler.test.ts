@@ -284,15 +284,19 @@ test('tracked-only works (a reading position, not in any list) are scanned month
   assert.deepEqual(plan2.items.map((i) => i.id), [11]);
 });
 
-test('tracked-only scan is capped per day so a first pass over thousands of works is spread over weeks', async () => {
-  const cache = new MetaCache(':memory:');
-  const seen: string[] = [];
-  const cfg = cfgFor({ AO3_CHECK_VIA: 'page' });
-  const gw = new Gateway(cache, cfg, async (url) => { seen.push(url); return new Response('x', { status: 404 }); });
-  const tracked = Array.from({ length: 300 }, (_, i) => 1000 + i);   // 300/30 days * 1.5 = 15, so the floor of 50 a day applies
-  const targets: Targets = { works: [], series: [], tracked };
-  const sched = new Scheduler(gw, cache, cfg, { info() {}, warn() {} }, { targets: async () => targets, now: () => NOW });
-  for (let i = 0; i < 20; i++) await sched.runSlice();
-  assert.equal(seen.length, 50, 'no more than 50 works in one day, however many slices run');
-  assert.equal(cache.getKv('trackedToday')?.endsWith(':50'), true);
+test('tracked-only scan is capped per day: faster while works were never looked at, slower afterwards', async () => {
+  const run = async (scannedBefore: boolean) => {
+    const cache = new MetaCache(':memory:');
+    const seen: string[] = [];
+    const cfg = cfgFor({ AO3_CHECK_VIA: 'page' });
+    const gw = new Gateway(cache, cfg, async (url) => { seen.push(url); return new Response('x', { status: 404 }); });
+    const tracked = Array.from({ length: 600 }, (_, i) => 1000 + i);
+    if (scannedBefore) for (const id of tracked) cache.putWork(meta(id, { fetchedAt: NOW - 40 * D }));
+    const sched = new Scheduler(gw, cache, cfg, { info() {}, warn() {} }, { targets: async () => ({ works: [], series: [], tracked }), now: () => NOW });
+    for (let i = 0; i < 60; i++) await sched.runSlice();
+    return { used: cache.getKv('trackedToday')?.split(':')[1], requests: seen.length };
+  };
+  assert.deepEqual(await run(false), { used: '250', requests: 250 }, 'a backlog of never-seen works: 250 a day');
+  assert.deepEqual(await run(true), { used: '50', requests: 50 }, 'routine monthly rechecks: 50 a day');
 });
+

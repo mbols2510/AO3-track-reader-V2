@@ -44,7 +44,6 @@ const ICONS: Record<string, string> = {
 for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24">${ICONS[el.dataset.icon!] ?? ''}</svg>`);
 
 document.documentElement.classList.add(api.platform === 'win32' ? 'win' : api.platform === 'darwin' ? 'mac' : 'linux');
-if (api.platform === 'win32') document.documentElement.classList.add('mica');
 
 // ---------------------------------------------------------------- state
 let prefs: Prefs;
@@ -153,7 +152,6 @@ api.on('location', (loc: { number: number; location: number | null; percent: num
   renderPill();
 });
 api.on('toast', toast);
-api.on('theme', (dark: boolean) => { document.documentElement.classList.toggle('dark', dark); document.documentElement.style.colorScheme = dark ? 'dark' : 'light'; });
 api.on('focusUrl', () => urlInput.focus());
 api.on('togglePane', () => setPane(document.body.classList.contains('pane-closed')));
 
@@ -442,7 +440,6 @@ for (const el of $$<HTMLInputElement | HTMLSelectElement>('[data-k]')) {
     void api.invoke('ui:settings', settings);
   });
 }
-for (const b of $$('#theme button')) b.onclick = () => api.invoke('ui:prefs', { theme: b.dataset.v });
 const font = $<HTMLInputElement>('#font-size');
 font.oninput = () => { $('#font-val').textContent = `${font.value}%`; };
 font.onchange = () => api.invoke('ui:prefs', { fontSize: Number(font.value) });
@@ -529,7 +526,6 @@ api.on('state', (st: { sync: any; settings: ReaderSettings; prefs: Prefs; filter
     const v = getK(settings, el.dataset.k!);
     if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
   }
-  for (const b of $$('#theme button')) b.classList.toggle('on', b.dataset.v === prefs.theme);
   for (const b of $$('#font-scope button')) b.classList.toggle('on', b.dataset.v === (prefs.fontScope ?? 'page'));
   font.value = String(prefs.fontSize);
   $('#font-val').textContent = `${prefs.fontSize}%`;

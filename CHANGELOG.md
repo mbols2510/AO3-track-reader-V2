@@ -11,7 +11,7 @@
 ### Changes
 - **Notifications are only sent for new chapters**, and list their numbers and titles. Tapping one opens the first new chapter. A typo fix or other edit no longer sends anything (it still refreshes a downloaded EPUB).
 - **The browser extension has been removed.**
-- Light mode in the reader has been removed.
+- Light mode has been removed, along with the reader's Appearance setting. AO3 pages in the reader now always use AO3's dark “Reversi” skin.
 
 ### Fixes
 - **"Install now" in the reader closed the app and then nothing happened.** Windows gave the install helper no console, so it quit before its first line. It now gets its own window, and the reader only closes once the helper says it is running. **Install 2.7.0 by hand once** (run the MSI from the release page): the updater in older versions is the part that is broken.

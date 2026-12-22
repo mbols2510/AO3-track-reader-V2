@@ -313,20 +313,19 @@ try {
   const dlg = await app.evaluate(() => (globalThis as any).__dialogs[0]);
   assert.equal(dlg?.message, 'Archive Track Reader 9.9.0 is available', JSON.stringify(dlg));
   assert.deepEqual(dlg.buttons.slice(1), ['Later', 'Skip this version']);
-  assert.ok(dlg.detail.includes('You have 2.2.2') && dlg.detail.includes('Update checker'), dlg.detail);
+  assert.ok(/You have \d+\.\d+\.\d+/.test(dlg.detail) && dlg.detail.includes('Update checker'), dlg.detail);
   await ui.click('#settings-close');
   step(`update prompt: "${dlg.message}" [${dlg.buttons.join(' | ')}]`);
 
-  // Dark mode
+  // Dark only: no theme switch, and AO3 pages get the dark skin
   await ui.click('#btn-settings');
-  await ui.click('#theme button[data-v="dark"]');
-  await ui.waitForSelector('html.dark');
+  assert.equal(await ui.$('#theme'), null, 'no light/dark setting');
   const bg = await ui.evaluate(() => getComputedStyle(document.querySelector('.pane')!).backgroundColor);
-  assert.notEqual(bg, 'rgb(247, 244, 241)', 'dark palette applied');
-  step(`dark mode applied to app chrome (${bg})`);
+  assert.equal(bg, 'rgb(16, 16, 22)', 'dark palette');
   await ui.fill('#url', 'http://archiveofourown.org/works/123/chapters/2002');
   await ui.press('#url', 'Enter');
-  await page.waitForTimeout(1500);
+  await page.waitForSelector('link[href*="skin_929_reversi"]', { state: 'attached' });
+  step('dark palette in the app chrome, AO3 dark skin on the page');
   await ui.click('#settings-close');
   await page.waitForTimeout(300);
   await screenshot('reader-dark');

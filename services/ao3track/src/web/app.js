@@ -13,13 +13,38 @@ const NAV = [
   ['backups', 'Backups', 'archive'], ['connect', 'Connect apps', 'plug'], ['data', 'Import & export', 'swap'], ['account', 'Account', 'user'],
 ];
 
-function setState(s) { document.body.dataset.state = s; }
+function setState(s) { document.body.dataset.state = s; setMenu(false); }
+
+// On narrow screens the sidebar is a disclosure behind the header's menu button.
+const narrow = matchMedia('(max-width: 760px)');
+const menuBtn = $('#menu');
+function setMenu(open) {
+  const signedIn = document.body.dataset.state === 'app';
+  menuBtn.hidden = !signedIn || !narrow.matches;
+  menuBtn.setAttribute('aria-expanded', String(open));
+  $('#nav').hidden = !signedIn || (narrow.matches && !open);
+}
+const menuOpen = () => menuBtn.getAttribute('aria-expanded') === 'true';
+menuBtn.addEventListener('click', () => {
+  const opening = !menuOpen();
+  setMenu(opening);
+  if (opening) ($('#nav a[aria-current]') ?? $('#nav a'))?.focus();
+});
+$('#nav').addEventListener('click', (e) => {
+  if (!narrow.matches || !e.target.closest('a') || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  setMenu(false);
+  $('#main').focus({ preventScroll: true });
+});
+// Safari doesn't focus a clicked link, so a null relatedTarget must not close the menu under the pointer.
+$('#nav').addEventListener('focusout', (e) => { if (e.relatedTarget && e.relatedTarget !== menuBtn && !$('#nav').contains(e.relatedTarget)) setMenu(false); });
+addEventListener('pointerdown', (e) => { if (menuOpen() && !$('#nav').contains(e.target) && !menuBtn.contains(e.target)) setMenu(false); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuOpen()) { setMenu(false); menuBtn.focus(); } });
+narrow.addEventListener('change', () => { const inNav = $('#nav').contains(document.activeElement); setMenu(false); if (narrow.matches && inNav) menuBtn.focus(); });
 
 function buildNav() {
   const nav = $('#nav');
-  nav.replaceChildren(...NAV.filter(([id]) => id !== 'backups' || app.owner).map(([id, label, ic]) =>
-    h('a', { href: `#/${id}`, 'data-page': id }, icon(ic), h('span', label), id === 'backups' ? h('i.dot', { id: 'backup-dot', hidden: true, title: 'Needs attention' }) : null)));
-  nav.hidden = false;
+  nav.replaceChildren(h('ul.nav-list', NAV.filter(([id]) => id !== 'backups' || app.owner).map(([id, label, ic]) =>
+    h('li', h('a', { href: `#/${id}`, 'data-page': id }, icon(ic), h('span', label), id === 'backups' ? h('i.dot', { id: 'backup-dot', hidden: true, title: 'Needs attention' }) : null)))));
 }
 function markNav() {
   $$('#nav a').forEach((a) => (a.dataset.page === current ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
@@ -68,7 +93,7 @@ async function render() {
   $('#loading').hidden = true;
   if (!session.auth) {
     setState('auth'); pages = {}; current = null;
-    $('#view-auth').hidden = false; $('#pages').hidden = true; $('#nav').hidden = true; $('#who').hidden = true;
+    $('#view-auth').hidden = false; $('#pages').hidden = true; $('#who').hidden = true;
     document.title = 'Sign in · Ao3Track';
     return;
   }
@@ -77,10 +102,10 @@ async function render() {
     app.me = me;
   } catch { return; }   // session expiry is handled by the 401 hook
   app.owner = !!app.sys?.isOwner;
-  setState('app');
   $('#view-auth').hidden = true; $('#who').hidden = false;
   $('#who-name').textContent = session.auth.username;
   buildNav(); mountPages();
+  setState('app');
   await route();
 }
 
@@ -147,11 +172,11 @@ function overviewPage() {
     section('AO3 tracker', 'Looks up work details on AO3 politely, one slow request at a time, and tells you about updates.', trackerBox),
     h('div', { id: 'ov-backup' }, backupBox));
 
-  const metric = (v, l) => h('div.metric', h('b', v), h('span', l));
+  const metric = (v, l, ic) => h('div.metric', h('div.metric-head', h('span.icon-tile', icon(ic)), h('span', l)), h('b', v));
   function drawMetrics() {
     const m = app.me ?? {};
-    metrics.replaceChildren(metric(num(m.works), 'Works tracked'), metric(num(m.readingList), 'In reading list'), metric(num(m.listFilters), 'List filters'),
-      metric(m.lastActivity ? ago(m.lastActivity) : 'Never', 'Last reading activity'));
+    metrics.replaceChildren(metric(num(m.works), 'Works tracked', 'book'), metric(num(m.readingList), 'In reading list', 'archive'), metric(num(m.listFilters), 'List filters', 'swap'),
+      metric(m.lastActivity ? ago(m.lastActivity) : 'Never', 'Last reading activity', 'clock'));
   }
 
   function drawTracker() {

@@ -64,7 +64,7 @@ The MSI isn't code-signed, so SmartScreen will show "Windows protected your PC" 
 - **Reading list** (reader sidebar, **Ctrl+B**): works, series and tag/search pages. Shows unread chapters, progress, and whether a work is complete. Grouped by fandom like the original app (fold groups away, or switch to *No grouping*); fandoms named "原名 | English name" on AO3 show their English name, and right-clicking a group lets you rename it; filtered fandom listings and searches show readable names. Star entries to pin them. Add with **Ctrl+D** or the ☆ button; right-click any AO3 link for more.
 - **Hide works** by tag, author, work or series: right-click a link → *Hide works…*. Also: *Only show General / Teen works*.
 - **Unit conversion**: click a measurement ("72 degrees Fahrenheit") in a story to convert it.
-- Other shortcuts: **Ctrl+Shift+←/→** previous/next chapter, **Ctrl+=/−/0** text size (whole page by default, or story text only — see Settings → Appearance), **Alt+←/→** back/forward, **Ctrl+L** address bar (type a search, a link, or just a work number).
+- Other shortcuts: **Ctrl+Shift+←/→** previous/next chapter, **Ctrl+=/−/0** text size (whole page by default, or story text only — see Settings → Reading text), **Alt+←/→** back/forward, **Ctrl+L** address bar (type a search, a link, or just a work number).
 
 ## How AO3's rate limiting is respected
 

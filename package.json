@@ -1,7 +1,7 @@
 {
   "name": "ao3track",
   "private": true,
-  "version": "2.6.11",
+  "version": "2.7.0",
   "description": "Ao3Track revived: sync server, AO3 tracker gateway and desktop reader",
   "license": "Apache-2.0",
   "type": "module",

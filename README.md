@@ -6,9 +6,8 @@ A revival of [Ao3-Tracker](https://github.com/wench/Ao3-Tracker) (archived 2019)
 |---|---|---|
 | **Server** (`services/ao3track`, one Docker container) | Accounts + sync API (`services/tracksync`, speaks the original wire protocol), a rate-limited caching gateway to AO3 that checks your reading list on a schedule (`services/tracker`), the web dashboard and scheduled backups. | The ASP.NET `Ao3tracksync` service on wenchy.net; the original apps each scraped AO3 themselves |
 | **Archive Track Reader** (`apps/reader`, Windows MSI) | Desktop reader (Electron) with a reading-list sidebar. | The Xamarin UWP / Store app |
-| **Browser extension** (`apps/extension`) | Manifest V3 for Chrome, Edge and Firefox. | The 2017 MV2 extension |
 
-Everything is TypeScript on current runtimes: Node 24, Fastify 5, Electron 44, TypeScript 7, SQLite via `node:sqlite`.
+Everything is TypeScript on current runtimes: Node 24, Fastify 5, Electron 44, TypeScript 7, SQLite via `node:sqlite` (or PostgreSQL).
 
 ## Quick start
 
@@ -58,18 +57,9 @@ Run `ArchiveTrackReader-2.2.2-x64.msi` from the [latest release](https://github.
 
 The MSI isn't code-signed, so SmartScreen will show "Windows protected your PC" → *More info* → *Run anyway*. The GitHub Actions workflow can sign builds if you add a certificate.
 
-### 4. Install the browser extension (optional)
-
-Download it from your tracker: **http://localhost:8081/downloads/ao3track-extension-2.2.2.zip**, unzip it, then:
-
-- **Chrome / Edge:** `chrome://extensions` → enable *Developer mode* → *Load unpacked* → pick the folder.
-- **Firefox:** `about:debugging#/runtime/this-firefox` → *Load Temporary Add-on* → pick `manifest.json`. (Permanent installation in Firefox requires signing it through addons.mozilla.org.)
-
-Open the extension's options, enter your server and sign in. If you were using the 2017 extension, its saved positions are picked up automatically.
-
 ## Using it
 
-- **Reading position** is saved as you scroll, down to the paragraph. Press **Ctrl+J** (reader) or **Continue reading** (extension) to jump back to where you stopped, on any device.
+- **Reading position** is saved as you scroll, down to the paragraph. Press **Ctrl+J** (reader) to jump back to where you stopped, on any device.
 - **Works lists** show `N unread`, `Read` and `Reading list` badges, plus how many chapters you've read in the chapter count.
 - **Reading list** (reader sidebar, **Ctrl+B**): works, series and tag/search pages. Shows unread chapters, progress, and whether a work is complete. Grouped by fandom like the original app (fold groups away, or switch to *No grouping*); fandoms named "原名 | English name" on AO3 show their English name, and right-clicking a group lets you rename it; filtered fandom listings and searches show readable names. Star entries to pin them. Add with **Ctrl+D** or the ☆ button; right-click any AO3 link for more.
 - **Hide works** by tag, author, work or series: right-click a link → *Hide works…*. Also: *Only show General / Teen works*.
@@ -105,9 +95,13 @@ docker compose exec tracksync node cli.js migrate <user> <old-user> <old-passwor
 docker compose exec tracksync node cli.js export <user> > backup.json
 ```
 
-The dashboard's *Works tracked* list shows every saved reading position; deleting one there also removes it from the reader and extension at their next sync.
+The dashboard's *Works tracked* list shows every saved reading position; deleting one there also removes it from the reader at its next sync.
 
 Backups: the data lives in the `tracksync-data` volume (`/data/tracksync.db`, SQLite). The dashboard also has *Download backup* / *Restore from backup* (JSON; restoring merges and never deletes).
+
+### Database
+
+By default the server keeps two SQLite files in its data folder and needs nothing else. To use PostgreSQL (13 or newer) instead, create a user and a database it owns, and set `DATABASE_URL=postgres://user:password@host:5432/database` in `.env`. On the first start with an empty database the existing SQLite data is copied over; the files stay where they are. Backups keep the same format in both cases, so a backup from one restores into the other. Removing `DATABASE_URL` goes back to the SQLite files as they were at the switch.
 
 ## Differences from the original
 
@@ -122,13 +116,12 @@ Backups: the data lives in the `tracksync-data` volume (`/data/tracksync.db`, SQ
 npm ci
 npx tsc -p tsconfig.json --noEmit           # type-check everything
 npm test                                    # unit + integration tests (no network needed)
-node --experimental-transform-types tests/e2e/extension.e2e.ts    # real Chrome
 xvfb-run node --experimental-transform-types tests/e2e/reader.e2e.ts  # real Electron
 cd apps/reader && npm start                 # run the desktop reader
 cd apps/reader && node build.mjs && node package-win.mjs && node make-msi.mjs   # MSI (needs wixl on Linux)
 ```
 
-The e2e tests drive the real extension and desktop app against a fake AO3, a real TrackSync, and a stand-in for the original cloud service. CI (`.github/workflows/build.yml`) runs the tests, builds multi-arch Docker images, the MSI and extension, and an MSIX on a Windows runner (signed if you add `WINDOWS_PFX_BASE64` / `WINDOWS_PFX_PASSWORD` secrets).
+The e2e tests drive the real desktop app against a fake AO3, a real TrackSync, and a stand-in for the original cloud service. CI (`.github/workflows/build.yml`) runs the tests, builds multi-arch Docker images, the MSI, and an MSIX on a Windows runner (signed if you add `WINDOWS_PFX_BASE64` / `WINDOWS_PFX_PASSWORD` secrets).
 
 ## License
 

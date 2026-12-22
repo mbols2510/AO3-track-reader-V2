@@ -9,24 +9,22 @@ You'll run two small servers in Docker on one machine. Your devices then sync th
 | TrackSync | Docker | Your account, sync between devices, web dashboard | `http://localhost:8080` at home, `https://sync.yourdomain.com` remotely |
 | Tracker | Docker | The only thing that talks to AO3 in the background; paces requests and caches work info | `http://localhost:8080` (the same address as the sync server), `https://tracker.yourdomain.com` |
 | Archive Track Reader | Your Windows PC | The reading app (MSI installer) | — |
-| Browser extension | Chrome, Edge or Firefox | Same tracking inside your normal browser | — |
 
 ```mermaid
 flowchart LR
   R[Track Reader<br/>on any network] -->|HTTPS| C[Caddy<br/>ports 80/443]
-  E[Browser extension] -->|HTTPS| C
   C --> S[TrackSync :8080]
   C --> T[Tracker :8081]
   T -->|reading-list targets| S
   T -->|paced requests| A[(archiveofourown.org)]
 ```
 
-The diagram shows the finished setup. Caddy is a web server you'll add in Part 5; it gets free HTTPS certificates for your domain and forwards traffic to the two containers.
+The diagram shows the finished setup. Caddy is a web server you'll add in Part 4; it gets free HTTPS certificates for your domain and forwards traffic to the two containers.
 
 What you need:
 
 - A PC or home server that stays on, with Docker installed (Docker Desktop on Windows is fine).
-- This repository (*Code → Download ZIP*, or `git clone`), plus `ArchiveTrackReader-2.2.2-x64.msi` and `ao3track-extension-2.2.2.zip` from the [Releases](https://github.com/mbols2510/AO3-track-reader-V2/releases) page.
+- This repository (*Code → Download ZIP*, or `git clone`), plus `ArchiveTrackReader-2.2.2-x64.msi` from the [Releases](https://github.com/mbols2510/AO3-track-reader-V2/releases) page.
 - For remote access: your domain, access to its DNS settings, and access to your router's port-forwarding page.
 
 ## Part 1: Run the servers
@@ -54,7 +52,7 @@ The defaults in `.env` are safe to leave alone. The ones worth knowing:
 | Setting | Default | Change it when |
 | --- | --- | --- |
 | `BIND_ADDRESS` | `127.0.0.1` | Set `0.0.0.0` to reach the servers from other devices on your home Wi-Fi |
-| `ALLOW_REGISTRATION` | `true` | Set `false` once your account exists (required before going public in Part 5) |
+| `ALLOW_REGISTRATION` | `true` | Set `false` once your account exists (required before going public in Part 4) |
 | `AO3TRACK_VERSION` | `latest` | Pin a version (e.g. `2.2.2`) if you don't want to follow every release |
 | `REFRESH_INTERVAL_HOURS` | `6` | How often the tracker checks your reading list for new chapters (even while the reader is closed) |
 | `GITHUB_TOKEN` | empty | Only needed while the repository is private, so the desktop reader can find new versions (see below) |
@@ -93,7 +91,7 @@ The MSI installs the new reader for all users, with Start Menu and desktop short
 1. Double-click `ArchiveTrackReader-2.2.2-x64.msi`. The installer isn't code-signed, so Windows shows *Windows protected your PC*: click *More info*, then *Run anyway*. Approve the admin prompt.
 2. Launch *Archive Track Reader*. The Settings pane opens on first run.
 3. Under **Sync**, enter `http://localhost:8080` plus the account from Part 1, and click *Sign in*. Your migrated reading list fills the sidebar within a few seconds.
-4. Under **Tracker service**, enter `http://localhost:8080` (the same address as the sync server) and click *Test*. Leave *API key* empty for now; you'll fill it in Part 5.
+4. Under **Tracker service**, enter `http://localhost:8080` (the same address as the sync server) and click *Test*. Leave *API key* empty for now; you'll fill it in Part 4.
 5. Sign in to AO3 inside the reader (the normal AO3 login link) if you read works restricted to logged-in users.
 
 If the servers run on a different machine at home, use that machine's address instead of `localhost`, and set `BIND_ADDRESS=0.0.0.0` in its `.env`.
@@ -102,20 +100,7 @@ If the servers run on a different machine at home, use that machine's address in
 
 Future versions of the new reader do upgrade in place: running a newer MSI replaces the installed one and keeps your data. That data lives in `%APPDATA%\Archive Track Reader`.
 
-## Part 4: Install the browser extension (optional)
-
-The extension tracks your place when you read AO3 in a normal browser, and syncs with the reader. Download `ao3track-extension-2.2.2.zip` from the Releases page; your tracker also serves it at **http://localhost:8081/downloads/**.
-
-1. Unzip it to a folder you'll keep, for example `C:\ao3track\extension`. The browser loads it from there, so don't delete it.
-2. Load it:
-   - **Chrome or Edge:** open `chrome://extensions` (or `edge://extensions`), turn on *Developer mode*, click *Load unpacked*, and choose the folder.
-   - **Firefox:** open `about:debugging#/runtime/this-firefox`, click *Load Temporary Add-on*, and pick `manifest.json`. Firefox removes it on restart unless it's signed through addons.mozilla.org.
-3. Click the extension's toolbar icon, enter your server (`http://localhost:8080` now, your domain after Part 5) and your account, then click *Sign in*.
-4. Allow the permission prompt. It lets the extension contact that one server address.
-
-On AO3 you'll see a *Continue reading* button, a reading-list button, and unread badges on works lists. Right-click any tag or author link for *Hide works matching this link*.
-
-## Part 5: Reach it from anywhere with your domain
+## Part 4: Reach it from anywhere with your domain
 
 You'll put both servers behind two HTTPS subdomains, `sync.yourdomain.com` and `tracker.yourdomain.com`. The included Caddy container gets free Let's Encrypt certificates and renews them automatically. Replace `yourdomain.com` with your domain throughout.
 
@@ -136,7 +121,7 @@ What's reachable once you're online:
 | `https://sync.yourdomain.com` (dashboard + sync API) | Your password; each device gets its own token; 8 failed logins triggers a lockout |
 | `https://sync.yourdomain.com/internal/*` | Blocked by Caddy; also needs `INTERNAL_TOKEN` |
 | `https://tracker.yourdomain.com/api/*` | `TRACKER_API_KEY` |
-| `https://tracker.yourdomain.com/downloads/`, `/healthz` | Public: only the extension zip and a health check |
+| `https://tracker.yourdomain.com/healthz` | Public: only a health check |
 
 ### Option A: Caddy with port forwarding
 
@@ -178,7 +163,7 @@ The `cloudflared` container dials out to Cloudflare, and Cloudflare serves your 
    docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
    ```
 
-5. Under *Security → Bots* for your domain, make sure *Bot Fight Mode* is off, or add a skip rule for these two hostnames. The reader and extension aren't web browsers, so a Cloudflare challenge page would silently break syncing.
+5. Under *Security → Bots* for your domain, make sure *Bot Fight Mode* is off, or add a skip rule for these two hostnames. The reader isn't a web browser, so a Cloudflare challenge page would silently break syncing.
 
 ### Reconnect your apps to the domain
 
@@ -186,8 +171,6 @@ In the **Track Reader**, open Settings:
 
 1. Under Sync, click *Sign out*, then sign in with `https://sync.yourdomain.com` and the same account. Nothing is lost; the reader merges with the server on sign-in.
 2. Under Tracker service, enter `https://tracker.yourdomain.com`, paste your `TRACKER_API_KEY` into *API key*, and click *Test*. It should say *Connected*.
-
-In the **browser extension**, sign out and sign back in with `https://sync.yourdomain.com`, and accept the new permission prompt.
 
 **Using the domain at home too.** Keep the apps on the domain address everywhere, so you never switch settings. Most routers route this correctly from inside the house. If the domain doesn't load at home but does on mobile data, your router lacks *NAT loopback*. Fix it on each home PC by adding lines like these to `C:\Windows\System32\drivers\etc\hosts`, using the server's LAN IP:
 
@@ -200,7 +183,7 @@ The certificate stays valid because the name is unchanged. (Option B doesn't nee
 
 Your AO3 request budget is unaffected: the tracker still runs at home and uses your home IP, whichever network your reader is on.
 
-## Part 6: Backups, updates and troubleshooting
+## Part 5: Backups, updates and troubleshooting
 
 Scheduled backups (dashboard → *Backups*) cover this for you: the sync database is the irreplaceable part, the tracker's cache can always be refetched. Copy the `/backups` folder somewhere safe too.
 
@@ -233,12 +216,11 @@ docker compose start ao3track
 | `docker compose up` stops with *Set INTERNAL_TOKEN in .env* | `.env` missing or the value is empty | Part 1, steps 3–4 |
 | Reader says *Couldn't reach the sync server* | Wrong address, or container down | Open the same address in a browser; run `docker compose ps` |
 | `unable to open database file` / `Cannot create or open the database` | Container can't write its data folder (usually a bind-mounted NAS folder) | Set `PUID`/`PGID` in `.env` to the folder owner's IDs (`id <user>` over SSH), then `docker compose up -d` |
-| Works at home, not on mobile data | Port forwarding or DNS | Part 5, Option A steps 2–3; confirm `nslookup sync.yourdomain.com` returns your public IP |
-| Works on mobile data, not at home | Router lacks NAT loopback | Add the `hosts` lines from Part 5 |
+| Works at home, not on mobile data | Port forwarding or DNS | Part 4, Option A steps 2–3; confirm `nslookup sync.yourdomain.com` returns your public IP |
+| Works on mobile data, not at home | Router lacks NAT loopback | Add the `hosts` lines from Part 4 |
 | Caddy log shows certificate errors | Port 80 not reaching Caddy, or DNS not yet updated | Recheck forwarding; wait up to an hour for DNS, then restart Caddy |
 | Tracker *Test* says *wrong or missing API key* | Key in the reader doesn't match `TRACKER_API_KEY` | Copy the value from `.env` again, without spaces |
 | Reading list says *Updates paused by AO3* | AO3 rate-limited your home IP | Nothing: it resumes automatically (after at least 5 minutes). If frequent, raise `RATE_REFILL_SECONDS` |
 | `docker compose pull` says *denied* or *unauthorized* | Docker isn't signed in to ghcr.io, or the token lacks `read:packages` | Part 1, step 5 |
 | *Check for updates* says the tracker isn't set up | `GITHUB_REPO` is empty in `.env`, or the repository is private and `GITHUB_TOKEN` is missing | See *Reader updates* in Part 1, then `docker compose up -d` |
-| Extension won't sign in | Permission prompt was dismissed | Remove and re-add the extension, then sign in again and allow the prompt |
 | Syncing stopped after a password change | Changing the password signs every device out, by design | Sign in again on each device |

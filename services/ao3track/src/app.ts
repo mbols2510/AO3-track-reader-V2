@@ -11,6 +11,7 @@ import { loadConfig as loadTrackerConfig } from '../../tracker/src/config.ts';
 import { mountTracker, type TrackerParts } from '../../tracker/src/app.ts';
 import { loadServerConfig, type ServerConfig } from './config.ts';
 import pkg from '../package.json' with { type: 'json' };
+import { importSqliteFiles } from './pgcopy.ts';
 import { BackupManager, applyPendingRestore, makeGuards, mountBackupRoutes } from './backup.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -42,9 +43,12 @@ export async function buildServer(env: NodeJS.ProcessEnv = process.env, opts: Se
   const syncCfg = loadSyncConfig({ ...env, PORT: String(config.port), DB_PATH: config.syncDb, INTERNAL_TOKEN: internalToken, TRACKER_URL: config.selfUrl });
   const trackerCfg = loadTrackerConfig({ ...env, PORT: String(config.port), DB_PATH: config.trackerDb, INTERNAL_TOKEN: internalToken, TRACKSYNC_URL: config.selfUrl,
     DOWNLOADS_DIR: env.DOWNLOADS_DIR ?? (existsSync('/app/downloads') ? '/app/downloads' : undefined) });
+  // Switching to PostgreSQL (or restoring a backup while on it) loads the SQLite files into it.
+  const imported = process.env.DATABASE_URL ? importSqliteFiles(process.env.DATABASE_URL, config, restored?.applied.length ? restored.applied : null) : 0;
   const db = openDb(config.syncDb);
 
   const app = Fastify(fastifyOptions(syncCfg));
+  if (imported) app.log.warn(`Copied ${imported} rows from the SQLite files into PostgreSQL. The files are left as they were.`);
   if (restored?.error) app.log.error(`Pending restore failed and was set aside: ${restored.error}`);
   else if (restored) app.log.warn(`Restored from a backup (${restored.applied.join(', ')}). The previous databases were kept as *.pre-restore.`);
 

@@ -2,6 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { WorkMeta, SeriesMeta } from '@ao3track/core';
+import { randomBytes } from 'node:crypto';
+import { PgDatabase } from '../../tracksync/src/pg.ts';
+import type { Db } from '../../tracksync/src/sql.ts';
 
 function openSqlite(path: string): DatabaseSync {
   try {
@@ -23,12 +26,12 @@ function openSqlite(path: string): DatabaseSync {
 
 /** SQLite cache of AO3 metadata. `missing` rows remember works AO3 didn't show us. */
 export class MetaCache {
-  private db: DatabaseSync;
-  constructor(path: string) {
-    this.db = openSqlite(path);
+  readonly db: Db;
+  constructor(path: string, url = process.env.DATABASE_URL) {
+    this.db = url ? new PgDatabase(url, path === ':memory:' ? `mem_${randomBytes(6).toString('hex')}` : 'tracker') : openSqlite(path) as unknown as Db;
     this.db.exec(`
       PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS works (workid INTEGER PRIMARY KEY, status TEXT NOT NULL, json TEXT, fetched_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS works (workid INTEGER PRIMARY KEY, status TEXT NOT NULL, json TEXT, fetched_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS series (seriesid INTEGER PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       -- Last version of a work each user was told about (so one update = one notification).
@@ -37,7 +40,8 @@ export class MetaCache {
       CREATE TABLE IF NOT EXISTS watch_downloaded (workid INTEGER NOT NULL, category TEXT NOT NULL, sig TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (workid, category)) WITHOUT ROWID;
     `);
     // How many times in a row AO3 didn't show us a work; used to back off from works that stay missing.
-    try { this.db.exec('ALTER TABLE works ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
+    // Databases from before the column existed (only ever SQLite).
+    if (!url) try { this.db.exec('ALTER TABLE works ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
   }
 
   getKv(key: string): string | null {
@@ -46,7 +50,7 @@ export class MetaCache {
   }
 
   setKv(key: string, value: string) {
-    this.db.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(key, value);
+    this.db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value);
   }
 
   deleteKv(key: string) {
@@ -58,7 +62,7 @@ export class MetaCache {
   }
 
   setNotified(userid: number, workid: number, sig: string) {
-    this.db.prepare('INSERT OR REPLACE INTO watch_notified (userid, workid, sig, at) VALUES (?, ?, ?, ?)').run(userid, workid, sig, Date.now());
+    this.db.prepare('INSERT INTO watch_notified (userid, workid, sig, at) VALUES (?, ?, ?, ?) ON CONFLICT (userid, workid) DO UPDATE SET sig = excluded.sig, at = excluded.at').run(userid, workid, sig, Date.now());
   }
 
   getDownloaded(workid: number, category: string): { sig: string; path: string } | null {
@@ -66,7 +70,7 @@ export class MetaCache {
   }
 
   setDownloaded(workid: number, category: string, sig: string, path: string) {
-    this.db.prepare('INSERT OR REPLACE INTO watch_downloaded (workid, category, sig, path, at) VALUES (?, ?, ?, ?, ?)').run(workid, category, sig, path, Date.now());
+    this.db.prepare('INSERT INTO watch_downloaded (workid, category, sig, path, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workid, category) DO UPDATE SET sig = excluded.sig, path = excluded.path, at = excluded.at').run(workid, category, sig, path, Date.now());
   }
 
   /** Drop watch history for works nobody watches any more, so enabling it again starts fresh. */
@@ -80,16 +84,16 @@ export class MetaCache {
 
   getWorks(ids: number[]): Map<number, { status: 'ok' | 'missing' | 'lost'; meta: WorkMeta | null; fetchedAt: number; attempts: number }> {
     const out = new Map<number, { status: 'ok' | 'missing' | 'lost'; meta: WorkMeta | null; fetchedAt: number; attempts: number }>();
-    const stmt = this.db.prepare('SELECT * FROM works WHERE workid = ?');
-    for (const id of ids) {
-      const r = stmt.get(id) as { status: 'ok' | 'missing' | 'lost'; json: string | null; fetched_at: number; attempts: number } | undefined;
-      if (r) out.set(id, { status: r.status, meta: r.json ? { ...JSON.parse(r.json), fetchedAt: r.fetched_at } : null, fetchedAt: r.fetched_at, attempts: r.attempts ?? 0 });
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = this.db.prepare(`SELECT * FROM works WHERE workid IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as { workid: number; status: 'ok' | 'missing' | 'lost'; json: string | null; fetched_at: number; attempts: number }[];
+      for (const r of rows) out.set(r.workid, { status: r.status, meta: r.json ? { ...JSON.parse(r.json), fetchedAt: r.fetched_at } : null, fetchedAt: r.fetched_at, attempts: r.attempts ?? 0 });
     }
     return out;
   }
 
   putWork(w: WorkMeta) {
-    this.db.prepare('INSERT OR REPLACE INTO works (workid, status, json, fetched_at, attempts) VALUES (?, ?, ?, ?, 0)').run(w.workid, 'ok', JSON.stringify(w), w.fetchedAt);
+    this.db.prepare('INSERT INTO works (workid, status, json, fetched_at, attempts) VALUES (?, ?, ?, ?, 0) ON CONFLICT (workid) DO UPDATE SET status = excluded.status, json = excluded.json, fetched_at = excluded.fetched_at, attempts = excluded.attempts').run(w.workid, 'ok', JSON.stringify(w), w.fetchedAt);
   }
 
   putMissing(id: number, at = Date.now()) {
@@ -97,7 +101,7 @@ export class MetaCache {
     const r = this.db.prepare("UPDATE works SET fetched_at = ?, attempts = attempts + 1 WHERE workid = ? AND status = 'ok'").run(at, id);
     if (!Number(r.changes)) {
       const prev = this.db.prepare("SELECT attempts FROM works WHERE workid = ? AND status = 'missing'").get(id) as { attempts: number } | undefined;
-      this.db.prepare("INSERT OR REPLACE INTO works (workid, status, json, fetched_at, attempts) VALUES (?, 'missing', NULL, ?, ?)").run(id, at, (prev?.attempts ?? 0) + 1);
+      this.db.prepare("INSERT INTO works (workid, status, json, fetched_at, attempts) VALUES (?, 'missing', NULL, ?, ?) ON CONFLICT (workid) DO UPDATE SET status = excluded.status, json = excluded.json, fetched_at = excluded.fetched_at, attempts = excluded.attempts").run(id, at, (prev?.attempts ?? 0) + 1);
     }
   }
 
@@ -113,7 +117,7 @@ export class MetaCache {
   }
 
   putSeries(s: SeriesMeta) {
-    this.db.prepare('INSERT OR REPLACE INTO series (seriesid, json, fetched_at) VALUES (?, ?, ?)').run(s.seriesid, JSON.stringify(s), s.fetchedAt);
+    this.db.prepare('INSERT INTO series (seriesid, json, fetched_at) VALUES (?, ?, ?) ON CONFLICT (seriesid) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at').run(s.seriesid, JSON.stringify(s), s.fetchedAt);
   }
 
   stats() {

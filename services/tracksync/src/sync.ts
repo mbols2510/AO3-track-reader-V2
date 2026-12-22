@@ -29,7 +29,8 @@ const loc = (v: unknown): number | null => (v === null || v === undefined ? null
  * original service) can hold numbers too large for JavaScript; node:sqlite would throw on
  * the whole query, so those are read as BigInt and clamped instead. Stored data is untouched.
  */
-const num = (v: unknown): number => (typeof v === 'bigint' ? (v > BigInt(MAX) ? MAX : v < BigInt(-MAX) ? -MAX : Number(v)) : (v as number));
+// SQLite hands over bigint (see works()), PostgreSQL an already rounded number: both are held to the safe range.
+const num = (v: unknown): number => (typeof v === 'bigint' ? (v > BigInt(MAX) ? MAX : v < BigInt(-MAX) ? -MAX : Number(v)) : clamp(v as number));
 const fromDb = (r: Record<string, unknown>): WorkRow => ({
   id: num(r.id), chapterid: num(r.chapterid), number: num(r.number), timestamp: num(r.timestamp), seq: num(r.seq),
   location: r.location === null || r.location === undefined ? null : typeof r.location === 'string' ? int(r.location) : num(r.location),
@@ -112,7 +113,7 @@ export class SyncStore {
         n += Number(this.s.get('DELETE FROM works WHERE userid = ? AND id = ?').run(userid, id).changes);
         // Switches go with the position, unless the work is still in the reading list (then an opt-out must stick).
         this.s.get("DELETE FROM work_prefs WHERE userid = ? AND workid = ? AND NOT EXISTS (SELECT 1 FROM reading_list r WHERE r.userid = ? AND r.path LIKE '%/works/' || CAST(? AS INTEGER))").run(userid, id, userid, id);
-        this.s.get('INSERT OR REPLACE INTO deleted_works (userid, id, timestamp) VALUES (?, ?, ?)').run(userid, id, now);
+        this.s.get('INSERT INTO deleted_works (userid, id, timestamp) VALUES (?, ?, ?) ON CONFLICT (userid, id) DO UPDATE SET timestamp = excluded.timestamp').run(userid, id, now);
       }
     });
     return n;
@@ -160,8 +161,8 @@ export class SyncStore {
       let marker = existing.get('');
       existing.delete('');
       if (!marker) {
-        const r = this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, '', 0)`).run(userid);
-        marker = { id: Number(r.lastInsertRowid), k: '', timestamp: 0 };
+        const r = this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, '', 0) RETURNING id`).get(userid) as { id: number };
+        marker = { id: Number(r.id), k: '', timestamp: 0 };
       }
       let latest = marker.timestamp;
 
@@ -180,7 +181,7 @@ export class SyncStore {
       for (const [k, ts] of incoming) {
         if (ts > latest) latest = ts;
         if (ts >= marker.timestamp) {
-          this.s.get(`INSERT OR IGNORE INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?)`).run(userid, k, ts); // new
+          this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).run(userid, k, ts); // new
         } else {
           changes[k] = -1;                                                         // was deleted elsewhere: tell client
         }
@@ -261,7 +262,7 @@ export class SyncStore {
         let added = 0;
         for (const k of Object.keys(items ?? {})) {
           if (!k) continue;
-          const r = this.s.get(`INSERT OR IGNORE INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?)`).run(userid, k, ts);
+          const r = this.s.get(`INSERT INTO ${table} (userid, ${col}, timestamp) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).run(userid, k, ts);
           added += Number(r.changes);
         }
         return added;
@@ -281,7 +282,7 @@ export class SyncStore {
   // ---- following series ---------------------------------------------------
 
   private markSeen(userid: number, workid: number) {
-    this.s.get('INSERT OR IGNORE INTO series_seen (userid, workid) VALUES (?, ?)').run(userid, workid);
+    this.s.get('INSERT INTO series_seen (userid, workid) VALUES (?, ?) ON CONFLICT DO NOTHING').run(userid, workid);
   }
 
   private forgetForSeries(userid: number, path: string) {
@@ -318,9 +319,9 @@ export class SyncStore {
         if (this.s.get('SELECT 1 FROM series_seen WHERE userid = ? AND workid = ?').get(userid, workid)) continue;
         this.markSeen(userid, workid);
         if (listed.has(workid)) continue;
-        this.s.get('INSERT OR IGNORE INTO reading_list (userid, path, timestamp) VALUES (?, ?, ?)').run(userid, `http://archiveofourown.org/works/${workid}`, ts);
+        this.s.get('INSERT INTO reading_list (userid, path, timestamp) VALUES (?, ?, ?) ON CONFLICT DO NOTHING').run(userid, `http://archiveofourown.org/works/${workid}`, ts);
         const pref = from === null ? undefined : this.s.get('SELECT notify, download FROM work_prefs WHERE userid = ? AND workid = ?').get(userid, from) as { notify: number; download: string | null } | undefined;
-        if (pref) this.s.get('INSERT OR IGNORE INTO work_prefs (userid, workid, notify, download) VALUES (?, ?, ?, ?)').run(userid, workid, pref.notify, pref.download);
+        if (pref) this.s.get('INSERT INTO work_prefs (userid, workid, notify, download) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(userid, workid, pref.notify, pref.download);
         added++;
       }
     });

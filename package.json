@@ -2,7 +2,7 @@
   "name": "ao3track",
   "private": true,
   "version": "2.6.11",
-  "description": "Ao3Track revived: sync server, AO3 tracker gateway, browser extension and desktop reader",
+  "description": "Ao3Track revived: sync server, AO3 tracker gateway and desktop reader",
   "license": "Apache-2.0",
   "type": "module",
   "workspaces": [
@@ -11,7 +11,6 @@
     "services/tracksync",
     "services/tracker",
     "services/ao3track",
-    "apps/extension",
     "apps/reader"
   ],
   "engines": { "node": ">=22.13" },

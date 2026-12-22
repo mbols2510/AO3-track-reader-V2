@@ -322,7 +322,7 @@ function libraryPage() {
     all.checked = vis.length > 0 && vis.every((w) => sel.has(w.id));
     all.indeterminate = !all.checked && vis.some((w) => sel.has(w.id));
     if (!l.length) {
-      listEl.replaceChildren(h('li.flat.empty', works.size ? 'No works match. Try another search or filter.' : 'Nothing here yet. Read a work with the browser extension or desktop reader and it will show up.'));
+      listEl.replaceChildren(h('li.flat.empty', works.size ? 'No works match. Try another search or filter.' : 'Nothing here yet. Read a work with the desktop reader and it will show up.'));
       return more(0);
     }
     listEl.replaceChildren(...vis.map(row));
@@ -489,7 +489,7 @@ function connectPage() {
       const api = app.info.apiUrl || API;
       const root = api.replace(/\/api\/?$/, '');
       el.replaceChildren(
-        pageHead('Connect apps', 'Point the desktop reader and the browser extension at this server. Sync and the AO3 tracker share one address.'),
+        pageHead('Connect apps', 'Point the desktop reader at this server. Sync and the AO3 tracker share one address.'),
         h('div.panel.stack', copyRow('Sync server (API) URL', api, 'Use this where an app asks for the sync or API address.'), copyRow('Tracker URL', root, 'Use this where an app asks for the tracker. It’s the same server.')),
         section('Set up an app', null, h('ol.steps', h('li', 'Open the app’s settings and find the sync section.'), h('li', 'Paste the addresses above.'),
           h('li', 'Sign in with your account here. Each device gets its own token.'), h('li', 'If you set an API key on the server, enter it in the app’s tracker key field. Otherwise leave it empty.')),

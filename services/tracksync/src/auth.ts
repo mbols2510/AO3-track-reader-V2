@@ -55,9 +55,9 @@ export class Auth {
   }
 
   createUser(username: string, email: string | null, password: string): UserRow {
-    const r = this.s.get('INSERT INTO users (username, email, roles, pwhash, created) VALUES (?, ?, ?, ?, ?)')
-      .run(username, email, 'users', hashPassword(password), Date.now());
-    return this.userById(Number(r.lastInsertRowid))!;
+    const r = this.s.get('INSERT INTO users (username, email, roles, pwhash, created) VALUES (?, ?, ?, ?, ?) RETURNING id')
+      .get(username, email, 'users', hashPassword(password), Date.now()) as { id: number };
+    return this.userById(Number(r.id))!;
   }
 
   setPassword(userid: number, password: string) {

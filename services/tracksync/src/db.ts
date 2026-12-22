@@ -1,6 +1,10 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { PgDatabase } from './pg.ts';
+import type { Db, Statement } from './sql.ts';
+export type { Db };
 
 function openSqlite(path: string): DatabaseSync {
   try {
@@ -22,10 +26,9 @@ function openSqlite(path: string): DatabaseSync {
 
 const SCHEMA_VERSION = 1;
 
-export type Db = DatabaseSync;
-
-export function openDb(path: string): Db {
-  const db = openSqlite(path);
+/** SQLite at `path`, or PostgreSQL when a URL is given (DATABASE_URL). ':memory:' gets a throw-away schema there. */
+export function openDb(path: string, url = process.env.DATABASE_URL): Db {
+  const db: Db = url ? new PgDatabase(url, path === ':memory:' ? `mem_${randomBytes(6).toString('hex')}` : 'tracksync') : openSqlite(path) as unknown as Db;
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -105,7 +108,7 @@ export function openDb(path: string): Db {
       body TEXT NOT NULL
     );
   `);
-  db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run('schema_version', String(SCHEMA_VERSION));
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING').run('schema_version', String(SCHEMA_VERSION));
   return db;
 }
 
@@ -124,9 +127,9 @@ export function tx<T>(db: Db, fn: () => T): T {
 
 /** Tiny prepared-statement cache. */
 export class Stmts {
-  private cache = new Map<string, StatementSync>();
+  private cache = new Map<string, Statement>();
   constructor(private readonly db: Db) {}
-  get(sql: string): StatementSync {
+  get(sql: string): Statement {
     let s = this.cache.get(sql);
     if (!s) {
       s = this.db.prepare(sql);

@@ -59,23 +59,21 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  extension-and-msi:
+  msi:
     needs: test
     runs-on: ubuntu-24.04
     # Alpine's CDN is reachable from the runners, while the Ubuntu apt mirrors sometimes aren't.
     container: node:24-alpine
     steps:
-      - run: apk add --no-cache git zip msitools
+      - run: apk add --no-cache git msitools
       - uses: actions/checkout@v5
       - run: npm ci
-      - run: npm run build -w apps/extension
       - run: cd apps/reader && node build.mjs && node package-win.mjs && node make-msi.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-msi-and-extension
+          name: windows-msi
           path: |
             apps/reader/out/*.msi
-            apps/extension/dist/*.zip
 
   msix:
     needs: test
@@ -106,8 +104,8 @@ jobs:
 
   release:
     # Attach the installers to the GitHub release for this tag (created if missing).
-    needs: [extension-and-msi, msix]
-    if: always() && needs.extension-and-msi.result == 'success' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
+    needs: [msi, msix]
+    if: always() && needs.msi.result == 'success' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
@@ -121,7 +119,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          files=$(find artifacts -type f \( -name '*.msi' -o -name '*.msix' -o -name '*.zip' \))
+          files=$(find artifacts -type f \( -name '*.msi' -o -name '*.msix' \))
           echo "$files"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
           gh release upload "$TAG" $files -R "$GITHUB_REPOSITORY" --clobber

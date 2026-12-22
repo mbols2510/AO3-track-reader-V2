@@ -20,6 +20,8 @@ services:
       PGID: ${PGID:-1000}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      # Empty: SQLite in /data. postgres://user:password@host:5432/dbname: PostgreSQL (existing SQLite data is copied over once).
+      DATABASE_URL: ${DATABASE_URL:-}
       LEGACY_API_URL: ${LEGACY_API_URL:-https://wenchy.net/ao3track/api}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-}

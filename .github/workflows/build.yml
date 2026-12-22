@@ -85,6 +85,8 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      - name: Start the update helper on real Windows
+        run: node --test --experimental-transform-types tests/updater.win.test.ts
       - run: cd apps/reader; node build.mjs; node package-win.mjs
       - name: Build MSIX (signed if WINDOWS_PFX_BASE64 secret is set)
         shell: pwsh

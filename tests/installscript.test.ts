@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installScript, installScriptArgs, parseUpdateResult, updatePaths } from '../apps/reader/src/main/installscript.ts';
+import { installScript, launchCommand, parseUpdateResult, updatePaths } from '../apps/reader/src/main/installscript.ts';
 
 const o = {
   msiPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-2.2.1-x64.msi",
@@ -9,6 +9,7 @@ const o = {
   logPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update.log",
   msiLogPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update-msi.log",
   resultPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update.result",
+  startedPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update.started",
 };
 
 test('update helper ends every reader process, installs elevated, then always reopens the reader (#10)', () => {
@@ -41,9 +42,14 @@ test('update helper quotes paths with spaces and apostrophes safely', () => {
   const s = installScript(o);
   assert.ok(s.includes(`'"C:\\Users\\O''Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-2.2.1-x64.msi"'`), s);
   assert.ok(s.includes(`'"C:\\Users\\O''Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update-msi.log"'`), s);
-  const args = installScriptArgs(o);
-  const enc = args[args.indexOf('-EncodedCommand') + 1];
-  assert.equal(Buffer.from(enc, 'base64').toString('utf16le'), s);
+});
+
+test('update helper reports in first, and is started in a console of its own', () => {
+  const lines = installScript(o).split('\n');
+  assert.ok(lines.findIndex((l) => l.includes('update.started')) < lines.findIndex((l) => l.includes('Start-Transcript')));
+  const c = launchCommand('C:\\Temp dir\\x.ps1');
+  assert.equal(c.file, 'cmd.exe');
+  assert.match(c.args.at(-1)!, /^"start "[^"]+" powershell\.exe .*-File "C:\\Temp dir\\x\.ps1""$/);
 });
 
 test('result file parsing and paths', () => {

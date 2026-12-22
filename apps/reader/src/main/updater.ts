@@ -1,10 +1,9 @@
 import { app, dialog, shell, type BaseWindow } from 'electron';
-import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isNewerVersion as isNewer } from '@ao3track/core';
 import type { Prefs } from './state.ts';
-import { installScriptArgs, parseUpdateResult, updatePaths } from './installscript.ts';
+import { installScript, launchHelper, parseUpdateResult, updatePaths } from './installscript.ts';
 import { downloadVerified, DamagedDownload } from './download.ts';
 
 export interface UpdateInfo { configured: boolean; error?: string | null; version?: string; name?: string; notes?: string; url?: string; files?: { name: string; size: number; sha256?: string }[] }
@@ -80,14 +79,17 @@ export async function checkForUpdate(win: BaseWindow, prefs: () => Prefs, save: 
   // code replaces the current version in place.
   const paths = updatePaths(app.getPath('temp'), '\\');
   try { unlinkSync(paths.resultPath); } catch { /* none */ }
-  const args = installScriptArgs({ msiPath: file, pid: process.pid, exePath: process.execPath, ...paths });
-  const child = spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: false });
-  const started = await new Promise<Error | null>((res) => { child.once('spawn', () => res(null)); child.once('error', (e) => res(e)); });
-  if (started) {
-    await dialog.showMessageBox(win as Electron.BaseWindow, { type: 'error', title: 'Update failed', message: "Couldn't start the installer helper", detail: `${started.message}\n\nNothing was installed and the reader is unchanged.`, buttons: ['Close'], noLink: true });
-    return { state: 'error', error: started.message };
+  const script = installScript({ msiPath: file, pid: process.pid, exePath: process.execPath, ...paths });
+  try {
+    // A log exists from this moment on, whatever happens to the helper.
+    writeFileSync(paths.logPath, `${new Date().toISOString()} reader ${current}: starting update helper for ${info.version}\n`);
+    await launchHelper(script, paths);
+  } catch (e) {
+    const message = (e as Error).message;
+    try { appendFileSync(paths.logPath, `${new Date().toISOString()} ${message}\n`); } catch { /* temp not writable */ }
+    await dialog.showMessageBox(win as Electron.BaseWindow, { type: 'error', title: 'Update failed', message: "Couldn't start the installer helper", detail: `${message}\n\nNothing was installed and the reader is unchanged. You can run the installer yourself:\n${file}`, buttons: ['Close'], noLink: true });
+    return { state: 'error', error: message };
   }
-  child.unref();
   opts.toast('Closing to install the update… accept the Windows permission prompt; the reader reopens when it is done.');
   // Give the toast a moment to be read, then really exit (app.quit() can leave helper processes behind).
   setTimeout(() => opts.exit(), 1500);

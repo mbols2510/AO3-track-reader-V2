@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, type Db } from '../../tracksync/src/db.ts';
@@ -44,7 +44,12 @@ export async function buildServer(env: NodeJS.ProcessEnv = process.env, opts: Se
   const trackerCfg = loadTrackerConfig({ ...env, PORT: String(config.port), DB_PATH: config.trackerDb, INTERNAL_TOKEN: internalToken, TRACKSYNC_URL: config.selfUrl,
     DOWNLOADS_DIR: env.DOWNLOADS_DIR ?? (existsSync('/app/downloads') ? '/app/downloads' : undefined) });
   // Switching to PostgreSQL (or restoring a backup while on it) loads the SQLite files into it.
-  const imported = process.env.DATABASE_URL ? importSqliteFiles(process.env.DATABASE_URL, config, restored?.applied.length ? restored.applied : null) : 0;
+  // What a restore put in place is noted on disk until it is in PostgreSQL, so a failed start doesn't lose it.
+  const marker = join(config.dataDir, 'restore-import.json');
+  if (process.env.DATABASE_URL && restored?.applied.length) writeFileSync(marker, JSON.stringify(restored.applied));
+  const pendingImport = existsSync(marker) ? (JSON.parse(readFileSync(marker, 'utf8')) as string[]) : null;
+  const imported = process.env.DATABASE_URL ? importSqliteFiles(process.env.DATABASE_URL, config, pendingImport) : 0;
+  if (process.env.DATABASE_URL) rmSync(marker, { force: true });
   const db = openDb(config.syncDb);
 
   const app = Fastify(fastifyOptions(syncCfg));

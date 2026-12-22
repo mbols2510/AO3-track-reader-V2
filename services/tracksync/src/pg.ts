@@ -26,27 +26,33 @@ const numbered = (sql: string) => { let n = 0; return sql.replace(/\?/g, () => `
 
 export class PgDatabase implements Db {
   readonly dialect = 'postgres';
-  private worker: Worker;
-  private port: MessagePort;
-  private signal = new Int32Array(new SharedArrayBuffer(4));
+  private worker: Worker | null = null;
+  private port!: MessagePort;
+  private signal!: Int32Array;
 
   /** `schema` keeps the two services' tables apart (both have a `works`). */
-  constructor(url: string, schema: string) {
+  constructor(private url: string, private schema: string) {
     if (!/^[a-z0-9_]+$/.test(schema)) throw new Error(`bad schema name: ${schema}`);
-    const { port1, port2 } = new MessageChannel();
-    this.port = port1;
-    const file = import.meta.url.endsWith('.ts') ? './pgworker.ts' : './pgworker.js';
-    this.worker = new Worker(new URL(file, import.meta.url), { workerData: { url, schema, port: port2, signal: this.signal }, transferList: [port2] });
-    this.worker.unref();
-    this.port.unref();
     this.query('SELECT 1', []);   // fail at start-up, not at the first request
   }
 
+  private start() {
+    const { port1, port2 } = new MessageChannel();
+    this.port = port1;
+    this.signal = new Int32Array(new SharedArrayBuffer(4));
+    const file = import.meta.url.endsWith('.ts') ? './pgworker.ts' : './pgworker.js';
+    this.worker = new Worker(new URL(file, import.meta.url), { workerData: { url: this.url, schema: this.schema, port: port2, signal: this.signal }, transferList: [port2] });
+    this.worker.unref();
+    this.port.unref();
+  }
+
   private query(sql: string, params: unknown[]) {
+    if (!this.worker) this.start();
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage({ sql, params });
     if (Atomics.wait(this.signal, 0, 0, TIMEOUT_MS) === 'timed-out') {
-      void this.worker.terminate();
+      void this.worker!.terminate();
+      this.worker = null;          // the next query starts a fresh one
       throw new Error('PostgreSQL did not answer in 30 seconds');
     }
     const reply = receiveMessageOnPort(this.port)!.message as Reply;
@@ -71,6 +77,7 @@ export class PgDatabase implements Db {
   }
 
   close() {
-    try { this.query('', []); } finally { void this.worker.terminate(); }
+    if (!this.worker) return;
+    try { this.query('', []); } finally { void this.worker?.terminate(); this.worker = null; }
   }
 }

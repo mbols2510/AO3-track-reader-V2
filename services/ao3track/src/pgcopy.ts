@@ -12,13 +12,35 @@ export const SYNC_TABLES = ['meta', 'users', 'tokens', 'works', 'deleted_works',
 export const TRACKER_TABLES = ['works', 'series', 'kv', 'watch_notified', 'watch_downloaded'];
 const SERIAL = ['users', 'tokens', 'reading_list', 'list_filters', 'error_reports'];
 
+const MAX = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * SQLite lets any value sit in an INTEGER column (old data has absurd numbers, the apps clamp them when reading);
+ * PostgreSQL doesn't. Read them all as bigint and hold integer columns to what JavaScript can carry.
+ */
+function readAll(src: Db, table: string): Record<string, unknown>[] {
+  const select = src.prepare(`SELECT * FROM ${table}`);
+  if (src.dialect === 'postgres') return select.all() as Record<string, unknown>[];
+  select.setReadBigInts(true);
+  const ints = (src.prepare(`PRAGMA table_info(${table})`).all() as { name: string; type: string }[]).filter((c) => c.type === 'INTEGER').map((c) => c.name);
+  return (select.all() as Record<string, unknown>[]).map((row) => {
+    const out = { ...row };
+    for (const [k, v] of Object.entries(out)) if (typeof v === 'bigint') out[k] = Number(v > MAX ? MAX : v < -MAX ? -MAX : v);
+    for (const k of ints) if (out[k] !== null && !Number.isSafeInteger(out[k])) {
+      const n = Math.trunc(Number(out[k]));
+      out[k] = Number.isNaN(n) ? 0 : Math.max(Number(-MAX), Math.min(Number(MAX), n));
+    }
+    return out;
+  });
+}
+
 /** Replaces the contents of `tables` in `dst` with those of `src`, all or nothing. */
 export function copyTables(src: Db, dst: Db, tables: string[]): number {
   let rows = 0;
   tx(dst, () => {
     for (const t of [...tables].reverse()) dst.prepare(`DELETE FROM ${t}`).run();
     for (const t of tables) {
-      const all = src.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[];
+      const all = readAll(src, t);
       if (!all.length) continue;
       const cols = Object.keys(all[0]!);
       const one = `(${cols.map(() => '?').join(',')})`;

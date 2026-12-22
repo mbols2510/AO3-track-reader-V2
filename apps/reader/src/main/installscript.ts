@@ -32,12 +32,14 @@ export interface InstallScriptOptions {
   resultPath: string;
   /** Written by the helper as its first action; the reader only closes once it sees this. */
   startedPath: string;
+  /** Written by the reader when it gave up waiting: a helper that starts late must then do nothing. */
+  cancelPath: string;
 }
 
 /** Where the helper writes in a given temp folder. */
 export function updatePaths(tempDir: string, sep = '\\') {
   const j = (n: string) => `${tempDir.replace(/[\\/]+$/, '')}${sep}${n}`;
-  return { scriptPath: j('ArchiveTrackReader-update.ps1'), startedPath: j('ArchiveTrackReader-update.started'), logPath: j('ArchiveTrackReader-update.log'), msiLogPath: j('ArchiveTrackReader-update-msi.log'), resultPath: j('ArchiveTrackReader-update.result') };
+  return { cancelPath: j('ArchiveTrackReader-update.cancel'), scriptPath: j('ArchiveTrackReader-update.ps1'), startedPath: j('ArchiveTrackReader-update.started'), logPath: j('ArchiveTrackReader-update.log'), msiLogPath: j('ArchiveTrackReader-update-msi.log'), resultPath: j('ArchiveTrackReader-update.result') };
 }
 
 /** Quote for a single-quoted PowerShell string. */
@@ -56,6 +58,7 @@ export function installScript(o: InstallScriptOptions): string {
   return [
     "$ErrorActionPreference = 'Continue'",
     `try { Set-Content -LiteralPath ${q(o.startedPath)} -Value $PID -Encoding ASCII } catch {}`,
+    `if (Test-Path -LiteralPath ${q(o.cancelPath)}) { exit }`,
     `try { Start-Transcript -LiteralPath ${q(o.logPath)} -Append | Out-Null } catch {}`,
     `$result = 'failed unknown'`,
     'try {',
@@ -113,8 +116,9 @@ export function launchCommand(scriptPath: string) {
 }
 
 /** Writes and starts the helper; resolves once it is running, rejects if it never reports in. */
-export async function launchHelper(script: string, paths: { scriptPath: string; startedPath: string }, timeoutMs = 30_000): Promise<void> {
+export async function launchHelper(script: string, paths: { scriptPath: string; startedPath: string; cancelPath: string }, timeoutMs = 30_000): Promise<void> {
   rmSync(paths.startedPath, { force: true });
+  rmSync(paths.cancelPath, { force: true });
   writeFileSync(paths.scriptPath, `\uFEFF${script}`, 'utf8'); // the BOM makes Windows PowerShell read non-ASCII paths correctly
   const c = launchCommand(paths.scriptPath);
   const child = spawn(c.file, c.args, c.options);
@@ -125,6 +129,7 @@ export async function launchHelper(script: string, paths: { scriptPath: string; 
     if (failure) throw failure;
     if (existsSync(paths.startedPath)) return;
   }
+  writeFileSync(paths.cancelPath, 'gave up');
   throw new Error(`The helper did not start within ${Math.round(timeoutMs / 1000)} seconds (blocked by antivirus or a PowerShell policy?).`);
 }
 

@@ -10,6 +10,7 @@ const o = {
   msiLogPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update-msi.log",
   resultPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update.result",
   startedPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update.started",
+  cancelPath: "C:\\Users\\O'Brien\\AppData\\Local\\Temp\\ArchiveTrackReader-update.cancel",
 };
 
 test('update helper ends every reader process, installs elevated, then always reopens the reader (#10)', () => {
@@ -47,6 +48,7 @@ test('update helper quotes paths with spaces and apostrophes safely', () => {
 test('update helper reports in first, and is started in a console of its own', () => {
   const lines = installScript(o).split('\n');
   assert.ok(lines.findIndex((l) => l.includes('update.started')) < lines.findIndex((l) => l.includes('Start-Transcript')));
+  assert.ok(lines.findIndex((l) => l.includes('update.cancel')) < lines.findIndex((l) => l.includes('taskkill')), 'a late helper stops before touching the reader');
   const c = launchCommand('C:\\Temp dir\\x.ps1');
   assert.equal(c.file, 'cmd.exe');
   assert.match(c.args.at(-1)!, /^"start "[^"]+" powershell\.exe .*-File "C:\\Temp dir\\x\.ps1""$/);

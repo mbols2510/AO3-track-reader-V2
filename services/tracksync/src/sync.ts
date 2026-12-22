@@ -38,7 +38,7 @@ const fromDb = (r: Record<string, unknown>): WorkRow => ({
 
 /** The work id in a reading-list path such as "https://archiveofourown.org/works/123" (null for series and anything else). */
 export function readingListWorkId(path: string): number | null {
-  const m = path.match(/\/works\/(\d+)$/);
+  const m = path.match(/\/works\/(\d+)\/?(?:[?#]|$)/);   // the key may carry a query, e.g. ?view_adult=true
   return m ? Number(m[1]) : null;
 }
 
@@ -332,9 +332,9 @@ export class SyncStore {
     const rows = this.s.get("SELECT DISTINCT path FROM reading_list WHERE path <> ''").all() as { path: string }[];
     const works = new Set<number>(), series = new Set<number>();
     for (const { path } of rows) {
-      let m = path.match(/\/works\/(\d+)$/);
-      if (m) { works.add(Number(m[1])); continue; }
-      m = path.match(/\/series\/(\d+)$/);
+      const work = readingListWorkId(path);
+      if (work) { works.add(work); continue; }
+      const m = path.match(/\/series\/(\d+)$/);
       if (m) series.add(Number(m[1]));
     }
     return { works: [...works], series: [...series] };

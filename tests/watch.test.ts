@@ -448,7 +448,7 @@ test('series: every part of a listed work\'s series is added once; a removed one
   const store = new SyncStore(db);
   db.prepare("INSERT INTO users (username, pwhash, created) VALUES ('u', 'x', 0)").run();
   const path = (id: number) => `http://archiveofourown.org/works/${id}`;
-  store.syncReadingList(1, { last_sync: 0, paths: { [path(1)]: Date.now() } });
+  store.syncReadingList(1, { last_sync: 0, paths: { [`${path(1)}?view_adult=true`]: Date.now() } });
   db.prepare("INSERT INTO work_prefs (userid, workid, notify, download) VALUES (1, 1, 0, 'regular')").run();
 
   const seriesPage = `<html><body><div id="main"><h2 class="heading">Saga</h2><ol class="series work index group">${[1, 2].map((i) => blurb(i, { series: 9 })).join('')}</ol><ol class="pagination"><li class="next"><a href="/series/9?page=2">Next</a></li></ol></div></body></html>`;
@@ -464,7 +464,7 @@ test('series: every part of a listed work\'s series is added once; a removed one
   await app.watcher.runOnce();
 
   const listed = () => Object.keys(store.readingList(1)).sort();
-  assert.deepEqual(listed(), [path(1), path(2), path(3)], 'both pages of the series');
+  assert.deepEqual(listed(), [`${path(1)}?view_adult=true`, path(2), path(3)], 'both pages of the series, and no second entry for work 1');
   const prefs = db.prepare('SELECT notify, download FROM work_prefs WHERE userid = 1 AND workid = 3').get() as { notify: number; download: string };
   assert.deepEqual({ ...prefs }, { notify: 0, download: 'regular' }, 'switches come from the work that pulled it in');
   const pulled = store.syncReadingList(1, { last_sync: 1, paths: {} });
@@ -472,7 +472,7 @@ test('series: every part of a listed work\'s series is added once; a removed one
 
   store.removeFromReadingList(1, [3]);
   await app.watcher.runOnce();
-  assert.deepEqual(listed(), [path(1), path(2)]);
+  assert.deepEqual(listed(), [`${path(1)}?view_adult=true`, path(2)]);
 
   await app.close();
   await sync.close();

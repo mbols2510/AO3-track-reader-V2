@@ -9,23 +9,32 @@ pg.types.setTypeParser(1700, Number);    // numeric
 let client: pg.Client | null = null;
 let inTx = false, lostInTx = false;
 
+function drop(c: pg.Client) {
+  if (client !== c) return;
+  client = null;
+  if (inTx) lostInTx = true;
+  c.end().catch(() => {});
+}
+
+// Three short tries (the server may still be starting), well inside the caller's 30 seconds.
 async function connect() {
-  const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5000, query_timeout: 25_000 });
-  const drop = () => { if (client === c) { client = null; if (inTx) lostInTx = true; } };
-  c.on('error', drop);
-  c.on('end', drop);
-  // The server may still be starting (both containers after a reboot).
   for (let attempt = 1; ; attempt++) {
-    try { await c.connect(); break; } catch (e) {
-      if (attempt >= 4) throw e;
+    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 4000, query_timeout: 25_000 });
+    c.on('error', () => drop(c));
+    c.on('end', () => drop(c));
+    try {
+      await c.connect();
+      await c.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
+      await c.query('CREATE EXTENSION IF NOT EXISTS citext SCHEMA public').catch(() => {});
+      await c.query(`SET search_path TO ${schema}, public`);
+      client = c;
+      return;
+    } catch (e) {
+      c.end().catch(() => {});
+      if (attempt >= 3) throw e;
       await new Promise((r) => setTimeout(r, 2000));
-      return connect();
     }
   }
-  await c.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
-  await c.query('CREATE EXTENSION IF NOT EXISTS citext SCHEMA public').catch(() => {});
-  await c.query(`SET search_path TO ${schema}, public`);
-  client = c;
 }
 
 port.on('message', async ({ sql, params }: { sql: string; params: unknown[] }) => {
@@ -47,6 +56,8 @@ port.on('message', async ({ sql, params }: { sql: string; params: unknown[] }) =
       }
     }
   } catch (e) {
+    // A query that never got an answer leaves the connection unusable.
+    if (client && /timeout/i.test((e as Error).message)) drop(client);
     reply = { error: (e as Error).message };
   }
   port.postMessage(reply);

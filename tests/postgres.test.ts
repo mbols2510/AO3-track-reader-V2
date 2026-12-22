@@ -27,6 +27,8 @@ function sqliteInstall() {
   const token = auth.issueToken(user.id, 'x');
   new SyncStore(db).postWorks(user.id, { '42': { number: 3, chapterid: 9, location: null, timestamp: 1_797_000_000_000, seq: 0 } });
   new SyncStore(db).syncReadingList(user.id, { last_sync: 0, paths: { 'http://archiveofourown.org/works/42': 1_797_000_000_000 } });
+  // Data from before 2.2.1: a number no other database would take.
+  db.prepare('INSERT INTO works (userid, id, chapterid, number, timestamp, location, seq) VALUES (?, 43, 1, 1, ?, NULL, 0)').run(user.id, 9223372036854775807n);
   db.close();
   const cache = new MetaCache(paths.trackerDb, '');
   cache.setKv('k', 'v'); cache.setNotified(user.id, 42, '3|2026-01-01|10');
@@ -50,6 +52,7 @@ test('PostgreSQL: an existing SQLite install is copied once, works, and backs up
   assert.ok(auth.checkToken('ann', token), 'the old token works, and user names still ignore case');
   assert.ok(auth.createUser('bob', null, 'correct horse 2').id > 1, 'new ids follow the copied ones');
   assert.equal(new SyncStore(db).getWorks(1, 0)['42']?.timestamp, 1_797_000_000_000, 'millisecond timestamps survive');
+  assert.equal(new SyncStore(db).getWorks(1, 0)['43']?.timestamp, Number.MAX_SAFE_INTEGER, 'absurd numbers are clamped, not fatal');
 
   const out = join(dir, 'backup.db');
   exportToSqlite(db, out, 'sync');
@@ -92,4 +95,10 @@ test('PostgreSQL: the whole server starts on it, imports the old files, and a da
       assert.equal(paths.syncDb, join(dir, 'tracksync.db'));
     } finally { await s2.close(); }
   } finally { delete process.env.DATABASE_URL; }
+});
+
+test('PostgreSQL unreachable: a clear error within the time limit, not a 30 second hang', () => {
+  const t = Date.now();
+  assert.throws(() => openDb(':memory:', 'postgres://x:y@127.0.0.1:1/z'), /ECONNREFUSED/);
+  assert.ok(Date.now() - t < 15_000);
 });

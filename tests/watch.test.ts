@@ -222,7 +222,7 @@ test('watcher: notifies once per update, downloads into the chosen library, base
   assert.deepEqual(sent.map((s) => s.body.topic).sort(), ['ao3', 'other']);
   const m = sent.find((s) => s.body.topic === 'ao3')!;
   assert.match(m.body.title, /^Updated: Watched 700$/);
-  assert.match(m.body.message, /^Good Omens · Chapter 4\/10/, 'the fandom comes first so it is clear which work world this is');
+  assert.match(m.body.message, /^Good Omens · Chapter 4 of 10/, 'the fandom comes first so it is clear which work world this is');
   const epub = unzipSync(readFileSync(join(root, 'regular', 'The Series', '02 - Watched Work.epub')));
   assert.match(strFromU8(epub['OEBPS/chapter_001.xhtml']!), /Hello/);
   assert.equal(readdirSync(join(root, 'regular', 'The Series')).length, 1, 'overwritten in place, no duplicates');
@@ -399,4 +399,42 @@ test('a version is the same whether AO3 showed its date as "03 Apr 2017" or "201
   const n = { chaptersPublished: 12, updated: '2017-04-03', words: 215437 } as never;
   assert.equal(workSig(m), workSig(n));
   assert.notEqual(workSig(m), workSig({ chaptersPublished: 13, updated: '2017-04-03', words: 215437 } as never));
+});
+
+test('notifications: only new chapters count, and they are listed by name with a link to the first', async () => {
+  const state = { chapters: 5, words: 1000, index: true };
+  const fetch = async (url: string) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/navigate')) {
+      if (!state.index) return new Response('nope', { status: 500 });
+      const li = Array.from({ length: state.chapters }, (_, i) => `<li><a href="/works/810/chapters/${9000 + i + 1}">${i + 1}. Title ${i + 1}</a> <span class="datetime">(2026-01-01)</span></li>`).join('');
+      return new Response(`<html><body><ol class="chapter index group">${li}</ol></body></html>`);
+    }
+    return new Response(searchPage([blurb(810, { title: 'Work 810', ch: `${state.chapters}/?`, words: state.words })]));
+  };
+  const sync = createServer((_req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ works: [{ workid: 810, users: [{ userid: 1, notify: true, download: null, ntfy: { url: 'https://ntfy.example.com', topic: 't', token: null } }] }] })); });
+  await new Promise<void>((r) => sync.listen(0, '127.0.0.1', r));
+  const sent: { message: string; click: string }[] = [];
+  const ntfyFetch = (async (_u: string, init: RequestInit) => { sent.push(JSON.parse(init.body as string)); return new Response('{}'); }) as unknown as typeof globalThis.fetch;
+  const cfg = fastCfg({ TRACKSYNC_URL: `http://127.0.0.1:${(sync.address() as AddressInfo).port}`, INTERNAL_TOKEN: 'tok' });
+  const app = await buildApp(cfg, fetch, undefined, { ntfyFetch });
+  const run = async () => { Object.assign(cfg.schedule, { activeMs: 1, midMs: 1, dormantMs: 1, doneMs: 1 }); await new Promise((r) => setTimeout(r, 5)); return app.watcher.runOnce(); };
+
+  await run();                       // baseline
+  state.words = 1001;                // the author fixes a typo
+  assert.equal((await run())?.notified, 0, 'an edit is not an update');
+
+  state.chapters = 7;
+  assert.equal((await run())?.notified, 1);
+  assert.match(sent[0]!.message, /Chapters 6-7\b/);
+  assert.match(sent[0]!.message, /\n6\. Title 6\n7\. Title 7$/);
+  assert.equal(sent[0]!.click, 'https://archiveofourown.org/works/810/chapters/9006');
+
+  state.chapters = 8; state.index = false;   // chapter index unavailable: still told, with numbers
+  assert.equal((await run())?.notified, 1);
+  assert.match(sent[1]!.message, /Chapter 8\b/);
+  assert.equal(sent[1]!.click, 'https://archiveofourown.org/works/810');
+
+  await app.close();
+  await new Promise((r) => sync.close(r));
 });

@@ -1,5 +1,5 @@
 import { solverFetch, Ao3Client, Ao3RateLimiter, RateLimitedError, type RateLimitInfo, type Priority, type WorkMeta, type SeriesMeta, type FetchLike } from '@ao3track/core';
-import { lookupWorks, parseSeriesPage, WORKS_PER_SEARCH } from '@ao3track/core/parse';
+import { lookupWorks, parseNavigatePage, parseSeriesPage, WORKS_PER_SEARCH, type ChapterLink } from '@ao3track/core/parse';
 import type { MetaCache } from './cache.ts';
 import type { Config } from './config.ts';
 import { Ao3Session } from './session.ts';
@@ -177,6 +177,17 @@ export class Gateway {
       if (!opts.cacheOnly && c && !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts, c.status === 'lost') && !pending.includes(id)) pending.push(id);
     }
     return { works, missing, lost, pending, limiter: this.limiter.status() };
+  }
+
+  /** The work's chapter index (one request). Empty when AO3 can't be asked right now or doesn't answer. */
+  async chapters(workid: number): Promise<ChapterLink[]> {
+    if (this.pausedUntil()) return [];
+    try {
+      return parseNavigatePage(await this.client.getHtml(`/works/${workid}/navigate?view_adult=true`, 'low'));
+    } catch (e) {
+      this.lastError = (e as Error).message;
+      return [];
+    }
   }
 
   async series(id: number, priority: Priority = 'low', maxAgeMs = this.config.cacheTtlMs, cacheOnly = false): Promise<SeriesMeta | null> {

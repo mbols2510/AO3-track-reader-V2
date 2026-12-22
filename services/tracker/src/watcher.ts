@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { sendNtfy, type NtfyTarget, type WorkMeta } from '@ao3track/core';
+import type { ChapterLink } from '@ao3track/core/parse';
 import type { Gateway } from './gateway.ts';
 import type { MetaCache } from './cache.ts';
 import type { Downloader } from './downloader.ts';
@@ -94,7 +95,9 @@ export class Watcher {
         const meta = known.get(t.workid)?.meta;
         if (!meta) continue;
         const sig = workSig(meta);
-        for (const u of t.users) if (u.notify && u.ntfy) result.notified += await this.notify(u, meta, sig);
+        let index: Promise<ChapterLink[]> | undefined; // fetched once, only if someone is actually told
+        const chapterList = () => (index ??= this.gw.chapters(t.workid));
+        for (const u of t.users) if (u.notify && u.ntfy) result.notified += await this.notify(u, meta, sig, chapterList);
         const wanted = new Set(t.users.map((u) => u.download).filter((c): c is Category => !!c));
         for (const category of wanted) result.downloaded += await this.save(t.workid, category, meta, sig);
       }
@@ -112,16 +115,28 @@ export class Watcher {
     return result;
   }
 
-  private async notify(u: WatchUser, meta: WorkMeta, sig: string): Promise<number> {
+  /** One message per update that added chapters. Edits to existing text (words, date) are recorded quietly. */
+  private async notify(u: WatchUser, meta: WorkMeta, sig: string, chapterList: () => Promise<ChapterLink[]>): Promise<number> {
     const prev = this.cache.getNotified(u.userid, meta.workid);
-    if (prev !== null && normalizeSig(prev) === sig) return 0;
-    if (prev === null) { this.cache.setNotified(u.userid, meta.workid, sig); return 0; } // baseline
-    const chapters = meta.chaptersPublished != null ? `Chapter ${meta.chaptersPublished}${meta.chaptersTotal ? `/${meta.chaptersTotal}` : ''}` : 'New version';
+    const before = prev === null ? NaN : Number.parseInt(prev.split('|')[0] ?? '', 10);
+    const now = meta.chaptersPublished;
+    // First sight (or a count we never knew) is a baseline; so is anything that didn't add a chapter.
+    if (now == null || !(now > before)) {
+      if (prev !== sig) this.cache.setNotified(u.userid, meta.workid, sig);
+      return 0;
+    }
+    const first = before + 1;
+    const added = (await chapterList()).filter((c) => c.number >= first && c.number <= now);
+    const range = first === now ? `Chapter ${now}` : `Chapters ${first}-${now}`;
+    const head = [meta.fandoms.slice(0, 2).join(' / '), `${range}${meta.chaptersTotal ? ` of ${meta.chaptersTotal}` : ''}`, meta.authors.length && `by ${meta.authors.join(', ')}`, meta.complete && 'Complete'].filter(Boolean).join(' · ');
+    const shown = added.slice(0, 10).map((c) => `${c.number}. ${c.title}`);
+    if (added.length > 10) shown.push(`and ${added.length - 10} more`);
+    const work = `https://archiveofourown.org/works/${meta.workid}`;
     try {
       await sendNtfy(u.ntfy!, {
         title: `Updated: ${meta.title}`,
-        message: [meta.fandoms.slice(0, 2).join(' / '), chapters, meta.authors.join(', ') && `by ${meta.authors.join(', ')}`, meta.words != null && `${meta.words.toLocaleString('en-US')} words`, meta.complete && 'Complete'].filter(Boolean).join(' · '),
-        click: `https://archiveofourown.org/works/${meta.workid}`,
+        message: [head, ...shown].join('\n'),
+        click: added[0] ? `${work}/chapters/${added[0].chapterid}` : work,
         tags: ['books'],
       }, this.ntfyFetch);
       this.cache.setNotified(u.userid, meta.workid, sig);

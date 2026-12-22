@@ -1,5 +1,5 @@
 /** Minimal but structurally faithful AO3 markup (blurb + work page). */
-export function blurb(id: number, o: { title?: string; ch?: string; author?: string; series?: number; fandom?: string } = {}) {
+export function blurb(id: number, o: { title?: string; ch?: string; author?: string; series?: number; fandom?: string; words?: number } = {}) {
   const [pub, tot] = (o.ch ?? '3/10').split('/');
   return `
 <li id="work_${id}" class="work blurb group work-${id} user-1" role="article">
@@ -27,7 +27,7 @@ export function blurb(id: number, o: { title?: string; ch?: string; author?: str
   ${o.series ? `<ul class="series"><li>Part <strong>2</strong> of <a href="/series/${o.series}">The Series</a></li></ul>` : ''}
   <dl class="stats">
     <dt class="language">Language:</dt><dd class="language" lang="en">English</dd>
-    <dt class="words">Words:</dt><dd class="words">12,345</dd>
+    <dt class="words">Words:</dt><dd class="words">${o.words ?? '12,345'}</dd>
     <dt class="chapters">Chapters:</dt><dd class="chapters"><a href="/works/${id}/chapters/9">${pub}</a>/${tot}</dd>
     <dt class="kudos">Kudos:</dt><dd class="kudos"><a href="/works/${id}/kudos">1,024</a></dd>
     <dt class="hits">Hits:</dt><dd class="hits">20,000</dd>

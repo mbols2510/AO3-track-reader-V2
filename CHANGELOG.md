@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.1 — 2026-12-22
+
+### Changes
+- The badges the reader adds to AO3 pages (unread, finished, in list) and its pop-up message now match the dark purple look.
+
 ## 2.7.0 — 2026-12-22
 
 ### New

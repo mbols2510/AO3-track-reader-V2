@@ -346,6 +346,13 @@ api.on('renameGroup', (name: string) => {
 });
 
 
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+function ago(ts: number) {
+  const s = Math.round((ts - Date.now()) / 1000), a = Math.abs(s);
+  if (a < 3600) return relative.format(Math.min(0, Math.round(s / 60)), 'minute');
+  return a < 86400 ? relative.format(Math.round(s / 3600), 'hour') : relative.format(Math.round(s / 86400), 'day');
+}
+
 function card(i: ReadingListItem) {
   const pct = i.chaptersPublished ? Math.min(100, (i.chaptersRead / i.chaptersPublished) * 100) : 0;
   const tags: HTMLElement[] = [];
@@ -382,6 +389,7 @@ function card(i: ReadingListItem) {
     h('div', { class: 'by' }, i.kind === 'other' ? i.detail || (/\/tags\/|[?&]tag_id=/.test(i.key) ? 'All works' : '') : [i.authors.join(', '), i.fandoms.slice(0, 2).map(fandomLabel).join(', ')].filter(Boolean).join(' · ') || (i.kind === 'series' ? 'Series' : '')),
     i.kind === 'work' && i.chaptersPublished ? h('div', { class: `bar${pct >= 100 ? ' full' : ''}` }, h('i', { style: `width:${pct}%` } as never)) : null,
     h('div', { class: 'meta' }, ...tags, i.updated ? h('span', { class: 'when' }, i.updated) : null),
+    i.kind === 'other' ? null : h('div', { class: 'scanned', title: i.fetchedAt ? new Date(i.fetchedAt).toLocaleString() : '' }, i.fetchedAt ? `Scanned ${ago(i.fetchedAt)}` : 'Never scanned'),
     actions,
   );
   (el.querySelector('.bar > i') as HTMLElement | null)?.style.setProperty('width', `${pct}%`);

@@ -311,7 +311,7 @@ function libraryPage() {
     for (const id of [...sel]) if (!works.has(id)) sel.delete(id);
     if (isOther) {
       const l = others.filter((o) => !view.q || `${o.title} ${o.path}`.toLowerCase().includes(view.q)).sort((a, b) => b.ts - a.ts);
-      listEl.replaceChildren(...(l.length ? l.slice(0, view.shown).map((o) => h('li.flat', h('div', h('a.t', { href: o.path.replace(/^http:/, 'https:'), target: '_blank', rel: 'noopener' }, o.title), h('div.m', 'Saved listing, search or tag page')), h('span.when', date(o.ts)))) : [h('li.flat.empty', view.q ? 'Nothing matches that search.' : 'No other saved pages.')]));
+      listEl.replaceChildren(...(l.length ? l.slice(0, view.shown).map((o) => h('li.flat', h('div', h('a.t', { href: o.path.replace(/^http:/, 'https:'), target: '_blank', rel: 'noopener' }, o.title), h('div.m', o.series ? 'Series' : 'Saved listing, search or tag page'), o.series ? scanned(o.scanned) : null), h('span.when', date(o.ts)))) : [h('li.flat.empty', view.q ? 'Nothing matches that search.' : 'No other saved pages.')]));
       return more(l.length);
     }
     const l = visible(), vis = l.slice(0, view.shown);
@@ -332,12 +332,14 @@ function libraryPage() {
     $('.pager', el)?.remove();
     if (total > view.shown) el.append(h('div.pager', h('button.btn', { type: 'button', onclick: () => { view.shown += 150; draw(); } }, `Show more (${num(total - view.shown)} left)`)));
   }
+  /** undefined = not asked yet (or no tracker), 0 = never looked at. */
+  const scanned = (ts) => (ts === undefined ? null : h('div.m.scanned', { title: ts ? dateTime(ts) : null }, ts ? `Scanned ${ago(ts)}` : 'Never scanned'));
   function row(w) {
     const p = pref(w.id);
     const where = w.pos ? (w.pos.location === null ? `Finished chapter ${w.pos.number}` : `Chapter ${w.pos.number}`) + (w.total ? ` of ${w.total}` : '') : 'In your reading list';
     const cb = h('input', { type: 'checkbox', checked: sel.has(w.id), 'aria-label': `Select ${w.title ?? `work ${w.id}`}`, onchange: () => { cb.checked ? sel.add(w.id) : sel.delete(w.id); draw(); } });
     return h('li', { class: sel.has(w.id) ? 'selected' : null }, cb,
-      h('div', h('a.t', { href: `https://archiveofourown.org/works/${w.id}`, target: '_blank', rel: 'noopener' }, w.title ?? `Work ${w.id}`), h('div.m', [where, w.meta].filter(Boolean).join(' · '))),
+      h('div', h('a.t', { href: `https://archiveofourown.org/works/${w.id}`, target: '_blank', rel: 'noopener' }, w.title ?? `Work ${w.id}`), h('div.m', [where, w.meta].filter(Boolean).join(' · ')), scanned(w.scanned)),
       h('div.chips', w.lost ? h('span.chip.lost', { title: 'AO3 says this work no longer exists (404), most likely deleted by its author. Your reading position is kept.' }, 'Lost') : null, p.notify ? h('span.chip.on', { title: 'You get an ntfy message when this work updates' }, 'Notify') : null,
         p.download ? h('span.chip.on', { title: `Saved to the ${LIB[p.download].toLowerCase()} library when it updates` }, `EPUB · ${LIB[p.download]}`) : null),
       h('span.when', { title: w.pos ? 'Last read' : 'Added to reading list' }, date(Math.max(w.pos?.timestamp ?? 0, w.listed ?? 0))));
@@ -394,19 +396,22 @@ function libraryPage() {
       if (!Array.isArray(list)) throw new Error('The server sent an unexpected answer.');
       const old = works;
       works = new Map(); others = [];
-      const get = (id) => { let w = works.get(id); if (!w) { const o = old.get(id); w = { id, pos: null, listed: null, title: o?.title ?? null, meta: o?.meta ?? '', total: o?.total }; works.set(id, w); } return w; };
+      const get = (id) => { let w = works.get(id); if (!w) { const o = old.get(id); w = { id, pos: null, listed: null, title: o?.title ?? null, meta: o?.meta ?? '', total: o?.total, scanned: o?.scanned }; works.set(id, w); } return w; };
       for (const p of list) get(p.id).pos = p;
       for (const [path, ts] of Object.entries(rl ?? {})) {
         const m = path.match(/\/works\/(\d+)(?:[/?#]|$)/);
         if (m && !/\/(bookmarks|search)\b/.test(path)) get(Number(m[1])).listed = ts;
-        else others.push({ path, ts, title: /\/series\/\d+$/.test(path) ? `Series ${path.match(/(\d+)$/)[1]}` : listingTitle(path) });
+        else others.push({ path, ts, series: /\/series\/\d+$/.test(path), title: /\/series\/\d+$/.test(path) ? `Series ${path.match(/(\d+)$/)[1]}` : listingTitle(path) });
       }
       stale.library = false; loaded = true;
       draw();
       const seriesIds = others.map((o) => o.path.match(/\/series\/(\d+)$/)?.[1]).filter(Boolean);
       if (seriesIds.length) call('GET', `/v2/series-meta?ids=${seriesIds.join(',')}`, undefined, { quiet: true }).then((r) => {
-        const names = new Map((r.series ?? []).map((s) => [String(s.seriesid), s.title]));
-        for (const o of others) { const n = names.get(o.path.match(/\/series\/(\d+)$/)?.[1]); if (n) o.title = n; }
+        const names = new Map((r.series ?? []).map((s) => [String(s.seriesid), s]));
+        for (const o of others) {
+          const id = o.path.match(/\/series\/(\d+)$/)?.[1]; if (!id) continue;
+          o.title = names.get(id)?.title ?? o.title; o.scanned = names.get(id)?.fetchedAt ?? 0;
+        }
         draw();
       }).catch(() => {});   // the tracker is optional; the entry stays "Series 123"
       call('GET', '/v2/work-prefs').then((p) => { prefs = p ?? {}; draw(); drawNotice(); }).catch(() => {});
@@ -421,6 +426,7 @@ function libraryPage() {
             w.meta = w.meta || [m.authors?.join(', '), m.fandoms?.[0]].filter(Boolean).join(' · ');
           }
           for (const id of r.lost ?? []) { const w = works.get(id); if (w) w.lost = true; }
+          for (const id of missing.slice(i, i + 200)) works.get(id).scanned = r.scanned?.[id] ?? 0;   // 0 = never
           draw();
         } catch { break; }   // the tracker is optional; titles just stay as "Work 123"
       }

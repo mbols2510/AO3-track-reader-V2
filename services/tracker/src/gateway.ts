@@ -176,7 +176,8 @@ export class Gateway {
       else pending.push(id);
       if (!opts.cacheOnly && c && !this.isFresh(c.fetchedAt, opts.maxAgeMs, c.attempts, c.status === 'lost') && !pending.includes(id)) pending.push(id);
     }
-    return { works, missing, lost, pending, limiter: this.limiter.status() };
+    const scanned = Object.fromEntries([...now].map(([id, c]) => [id, c.fetchedAt]));
+    return { works, missing, lost, pending, scanned, limiter: this.limiter.status() };
   }
 
   /** The work's chapter index (one request). Empty when AO3 can't be asked right now or doesn't answer. */
@@ -195,8 +196,14 @@ export class Gateway {
     if (cacheOnly || (c && this.isFresh(c.fetchedAt, maxAgeMs))) return c?.meta ?? null;
     if (priority !== 'high' && this.pausedUntil()) return c?.meta ?? null;
     try {
-      const html = await this.client.getHtml(`/series/${id}`, priority);
-      const { series, works } = parseSeriesPage(html, id);
+      const { series, works, next } = parseSeriesPage(await this.client.getHtml(`/series/${id}`, priority), id);
+      // Long series come in pages of 20.
+      for (let page = 2, more = next; series && more && page <= 10; page++) {
+        const p = parseSeriesPage(await this.client.getHtml(`/series/${id}?page=${page}`, priority), id);
+        series.workIds.push(...p.works.map((w) => w.workid));
+        works.push(...p.works);
+        more = p.next;
+      }
       for (const w of works) this.cache.putWork(w);
       if (series) this.cache.putSeries(series);
       return series ?? c?.meta ?? null;

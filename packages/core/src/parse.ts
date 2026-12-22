@@ -124,11 +124,12 @@ export function parseWorkPage(html: string, workid: number, now = Date.now()): W
 }
 
 /** Parse a series page (/series/ID). Also returns the blurbs it contains. */
-export function parseSeriesPage(html: string, seriesid: number, now = Date.now()): { series: SeriesMeta | null; works: WorkMeta[] } {
+export function parseSeriesPage(html: string, seriesid: number, now = Date.now()): { series: SeriesMeta | null; works: WorkMeta[]; next: boolean } {
   const $ = cheerio.load(html);
   const title = $('#main h2.heading').first().text().trim();
   const works = parseWorkBlurbs(html, now);
-  if (!title) return { series: null, works };
+  const next = $('ol.pagination li.next a').length > 0;
+  if (!title) return { series: null, works, next };
   const meta = $('dl.series.meta');
   const pick = (label: RegExp) => {
     let out = '';
@@ -149,6 +150,7 @@ export function parseSeriesPage(html: string, seriesid: number, now = Date.now()
       fetchedAt: now,
     },
     works,
+    next,
   };
 }
 

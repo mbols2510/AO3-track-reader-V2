@@ -9,6 +9,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import * as cheerio from 'cheerio';
 import { Ao3RateLimiter, normaliseNtfy, sendNtfy, TrackSyncClient, authHeader } from '../packages/core/src/index.ts';
 import { openDb } from '../services/tracksync/src/db.ts';
+import { SyncStore } from '../services/tracksync/src/sync.ts';
 import { buildApp as buildSync } from '../services/tracksync/src/app.ts';
 import { loadConfig as loadSyncConfig } from '../services/tracksync/src/config.ts';
 import { buildApp } from '../services/tracker/src/app.ts';
@@ -437,4 +438,43 @@ test('notifications: only new chapters count, and they are listed by name with a
 
   await app.close();
   await new Promise((r) => sync.close(r));
+});
+
+test('series: every part of a listed work\'s series is added once; a removed one stays removed', async () => {
+  const db = openDb(':memory:');
+  const sync = await buildSync(db, loadSyncConfig({ DB_PATH: ':memory:', INTERNAL_TOKEN: 'tok' } as NodeJS.ProcessEnv));
+  await sync.listen({ port: 0, host: '127.0.0.1' });
+  const syncUrl = `http://127.0.0.1:${(sync.server.address() as AddressInfo).port}`;
+  const store = new SyncStore(db);
+  db.prepare("INSERT INTO users (username, pwhash, created) VALUES ('u', 'x', 0)").run();
+  const path = (id: number) => `http://archiveofourown.org/works/${id}`;
+  store.syncReadingList(1, { last_sync: 0, paths: { [path(1)]: Date.now() } });
+  db.prepare("INSERT INTO work_prefs (userid, workid, notify, download) VALUES (1, 1, 0, 'regular')").run();
+
+  const seriesPage = `<html><body><div id="main"><h2 class="heading">Saga</h2><ol class="series work index group">${[1, 2].map((i) => blurb(i, { series: 9 })).join('')}</ol><ol class="pagination"><li class="next"><a href="/series/9?page=2">Next</a></li></ol></div></body></html>`;
+  const page2 = `<html><body><div id="main"><h2 class="heading">Saga</h2><ol class="series work index group">${blurb(3, { series: 9 })}</ol></div></body></html>`;
+  const fetch = async (url: string) => {
+    const u = new URL(url);
+    if (u.pathname === '/series/9') return new Response(u.searchParams.get('page') ? page2 : seriesPage);
+    return new Response(searchPage([blurb(1, { series: 9 })]));
+  };
+  const app = await buildApp(fastCfg({ TRACKSYNC_URL: syncUrl, INTERNAL_TOKEN: 'tok' }), fetch);
+  await app.watcher.runOnce();                       // learns work 1
+  await app.gateway.series(9, 'low');                // the scheduler reads the series
+  await app.watcher.runOnce();
+
+  const listed = () => Object.keys(store.readingList(1)).sort();
+  assert.deepEqual(listed(), [path(1), path(2), path(3)], 'both pages of the series');
+  const prefs = db.prepare('SELECT notify, download FROM work_prefs WHERE userid = 1 AND workid = 3').get() as { notify: number; download: string };
+  assert.deepEqual({ ...prefs }, { notify: 0, download: 'regular' }, 'switches come from the work that pulled it in');
+  const pulled = store.syncReadingList(1, { last_sync: 1, paths: {} });
+  assert.ok(path(3) in pulled.paths, 'a device receives it at its next sync');
+
+  store.removeFromReadingList(1, [3]);
+  await app.watcher.runOnce();
+  assert.deepEqual(listed(), [path(1), path(2)]);
+
+  await app.close();
+  await sync.close();
+  db.close();
 });

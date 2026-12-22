@@ -93,6 +93,12 @@ export function openDb(path: string): Db {
       topic TEXT NOT NULL,
       token TEXT
     );
+    -- Works already handled by series following: listed once, or removed by the user. Never added (again) automatically.
+    CREATE TABLE IF NOT EXISTS series_seen (
+      userid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workid INTEGER NOT NULL,
+      PRIMARY KEY (userid, workid)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS error_reports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       received INTEGER NOT NULL,

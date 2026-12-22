@@ -83,7 +83,7 @@ export class MetaCache {
     const stmt = this.db.prepare('SELECT * FROM works WHERE workid = ?');
     for (const id of ids) {
       const r = stmt.get(id) as { status: 'ok' | 'missing' | 'lost'; json: string | null; fetched_at: number; attempts: number } | undefined;
-      if (r) out.set(id, { status: r.status, meta: r.json ? JSON.parse(r.json) : null, fetchedAt: r.fetched_at, attempts: r.attempts ?? 0 });
+      if (r) out.set(id, { status: r.status, meta: r.json ? { ...JSON.parse(r.json), fetchedAt: r.fetched_at } : null, fetchedAt: r.fetched_at, attempts: r.attempts ?? 0 });
     }
     return out;
   }

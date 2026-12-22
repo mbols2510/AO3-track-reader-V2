@@ -72,6 +72,24 @@ export class Watcher {
     return works.filter((w) => Number.isInteger(w.workid) && w.workid > 0).map((w) => ({ ...w, users: w.users.map((u) => ({ ...u, download: isCategory(u.download) ? u.download : null })) }));
   }
 
+  /** Puts every known work of a listed series (or of a listed work's series) on that user's reading list. Cache only: no AO3 requests. */
+  private async followSeries() {
+    const headers = { 'x-internal-token': this.config.internalToken ?? '', 'content-type': 'application/json' };
+    const r = await fetch(`${this.config.tracksyncUrl}/internal/series-sources`, { headers, signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) return;
+    const { users } = (await r.json()) as { users?: { userid: number; works: number[]; series: number[] }[] };
+    for (const u of users ?? []) {
+      const from = new Map<number, number | null>(u.series.map((id) => [id, null]));
+      for (const [workid, row] of this.cache.getWorks(u.works)) for (const s of row.meta?.series ?? []) if (from.get(s.id) == null) from.set(s.id, workid);
+      const offers: { workid: number; from: number | null }[] = [];
+      for (const [seriesid, source] of from) for (const workid of this.cache.getSeries(seriesid)?.meta.workIds ?? []) offers.push({ workid, from: source });
+      if (!offers.length) continue;
+      const res = await fetch(`${this.config.tracksyncUrl}/internal/series-add`, { method: 'POST', headers, body: JSON.stringify({ userid: u.userid, offers }), signal: AbortSignal.timeout(30_000) });
+      const added = res.ok ? ((await res.json()) as { added: number }).added : 0;
+      if (added) this.log.info({ userid: u.userid, added }, 'added series works to the reading list');
+    }
+  }
+
   /**
    * Evaluates every watched work against the cache. `quick` only looks up works the cache has never seen
    * (used right after someone flips a switch); a full run also lets the scheduler fetch one slice of due works first.
@@ -81,6 +99,7 @@ export class Watcher {
     this.running = true;
     const result = { works: 0, notified: 0, downloaded: 0 } as NonNullable<Watcher['lastResult']>;
     try {
+      await this.followSeries().catch((e) => this.log.warn({ err: e }, 'following series failed'));
       const targets = await this.targets();
       result.works = targets.length;
       this.cache.pruneWatch(targets.map((t) => t.workid));

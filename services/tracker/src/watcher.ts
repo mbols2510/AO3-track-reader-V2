@@ -99,7 +99,7 @@ export class Watcher {
     this.running = true;
     const result = { works: 0, notified: 0, downloaded: 0 } as NonNullable<Watcher['lastResult']>;
     try {
-      await this.followSeries().catch((e) => this.log.warn({ err: e }, 'following series failed'));
+      if (this.config.followSeries) await this.followSeries().catch((e) => this.log.warn({ err: e }, 'following series failed'));
       const targets = await this.targets();
       result.works = targets.length;
       this.cache.pruneWatch(targets.map((t) => t.workid));

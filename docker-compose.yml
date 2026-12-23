@@ -33,6 +33,7 @@ services:
       CACHE_TTL_HOURS: ${CACHE_TTL_HOURS:-}
       REFRESH_INTERVAL_HOURS: ${REFRESH_INTERVAL_HOURS:-}
       WATCH_INTERVAL_MINUTES: ${WATCH_INTERVAL_MINUTES:-}
+      FOLLOW_SERIES: ${FOLLOW_SERIES:-}
       USER_AGENT: ${USER_AGENT:-Ao3Track/2.0 (self-hosted personal reading tracker)}
       AO3_COOKIE: ${AO3_COOKIE:-}
       # Optional: fetch AO3 through a Byparr/FlareSolverr-style service when AO3's bot filter refuses the tracker.

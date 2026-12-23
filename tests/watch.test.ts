@@ -458,12 +458,19 @@ test('series: every part of a listed work\'s series is added once; a removed one
     if (u.pathname === '/series/9') return new Response(u.searchParams.get('page') ? page2 : seriesPage);
     return new Response(searchPage([blurb(1, { series: 9 })]));
   };
-  const app = await buildApp(fastCfg({ TRACKSYNC_URL: syncUrl, INTERNAL_TOKEN: 'tok' }), fetch);
+  const off = await buildApp(fastCfg({ TRACKSYNC_URL: syncUrl, INTERNAL_TOKEN: 'tok' }), fetch);
+  await off.watcher.runOnce();
+  await off.gateway.series(9, 'low');
+  await off.watcher.runOnce();
+  const listed = () => Object.keys(store.readingList(1)).sort();
+  assert.deepEqual(listed(), [`${path(1)}?view_adult=true`], 'nothing is added unless FOLLOW_SERIES=on');
+  await off.close();
+
+  const app = await buildApp(fastCfg({ TRACKSYNC_URL: syncUrl, INTERNAL_TOKEN: 'tok', FOLLOW_SERIES: 'on' }), fetch);
   await app.watcher.runOnce();                       // learns work 1
   await app.gateway.series(9, 'low');                // the scheduler reads the series
   await app.watcher.runOnce();
 
-  const listed = () => Object.keys(store.readingList(1)).sort();
   assert.deepEqual(listed(), [`${path(1)}?view_adult=true`, path(2), path(3)], 'both pages of the series, and no second entry for work 1');
   const prefs = db.prepare('SELECT notify, download FROM work_prefs WHERE userid = 1 AND workid = 3').get() as { notify: number; download: string };
   assert.deepEqual({ ...prefs }, { notify: 0, download: 'regular' }, 'switches come from the work that pulled it in');

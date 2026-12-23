@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.2 — 2026-12-23
+
+### Changes
+- **Series parts are no longer added to your reading list by themselves.** A big series could add hundreds of works. Set `FOLLOW_SERIES=on` to get the 2.7.0 behaviour back. Works already added stay until you remove them.
+
 ## 2.7.1 — 2026-12-22
 
 ### Changes

@@ -64,6 +64,8 @@ export function loadConfig(env = process.env) {
     },
     /** How often watched works (notify / auto-download) are checked for updates; 0 turns the watcher off. */
     watchIntervalMs: num(env.WATCH_INTERVAL_MINUTES, 60) * 60_000,
+    /** Add every part of a listed series to the reading list. Off unless FOLLOW_SERIES=on: one big series can add hundreds of works. */
+    followSeries: env.FOLLOW_SERIES === 'on',
     downloadsDir: env.DOWNLOADS_DIR ? resolve(env.DOWNLOADS_DIR) : null,
     /** When set, /api/* requires this key (X-Api-Key header or Bearer token). Set it before exposing the tracker to the internet. */
     apiKey: env.API_KEY || null,
